@@ -40,11 +40,10 @@ test('Mac waits for the matching installer and ignores older versions and prerel
   assert.equal(updates.state.stage, 'available');
 });
 
-test('packaged native update downloads once, installs on quit and supports restart', async t => {
+test('packaged native update downloads once and is ready to install on quit', async t => {
   const native = new EventEmitter();
   let done;
   const downloadPromise = new Promise(resolve => { done = resolve; });
-  native.quitAndInstall = t.mock.fn();
   native.checkForUpdates = t.mock.fn(async () => {
     native.emit('update-available', { version: '0.1.2' });
     return { isUpdateAvailable: true, downloadPromise };
@@ -60,14 +59,10 @@ test('packaged native update downloads once, installs on quit and supports resta
   assert.equal(updates.state.stage, 'downloading');
   native.emit('download-progress', { percent: 44.7 });
   assert.equal(updates.state.progress, 45);
-  updates.install();
-  assert.equal(native.quitAndInstall.mock.callCount(), 0);
   native.emit('update-downloaded', { version: '0.1.2' });
   done();
   await pending;
   assert.equal(updates.state.stage, 'ready');
-  updates.install();
-  assert.equal(native.quitAndInstall.mock.callCount(), 1);
 });
 
 test('retry handles a rejected background download', async () => {

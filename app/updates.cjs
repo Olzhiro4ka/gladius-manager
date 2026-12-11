@@ -96,10 +96,6 @@ class Updates {
     if (this.state.stage !== 'available') return RELEASES;
     return `${RELEASES}/tag/v${this.state.version}`;
   }
-
-  install() {
-    if (this.state.stage === 'ready') this.native.quitAndInstall();
-  }
 }
 
 module.exports = { Updates };

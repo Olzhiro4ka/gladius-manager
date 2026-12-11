@@ -76,10 +76,11 @@ function installHandlers() {
   handle('update-check', () => { void updates.check(); });
   handle('update-open', () => shell.openExternal(updates.releaseUrl()));
   handle('update-install', () => {
+    if (updates.state.stage !== 'ready') return;
     if (accountWriting || matches.list().some(job => matches.busy(job.accountId))) {
-      throw new Error('Завершите текущие запуски и подключение аккаунта перед перезапуском.');
+      throw new Error('Завершите текущие запуски и подключение аккаунта перед выходом.');
     }
-    updates.install();
+    app.quit();
   });
   handle('site', kind => shell.openExternal(kind === 'help' ? `${SITE}/build-a-bot` : SITE));
   handle('copy-id', id => {

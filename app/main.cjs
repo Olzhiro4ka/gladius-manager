@@ -6,6 +6,7 @@ const { Knights, SITE, UUID, keyPair, matchPath } = require('./knights.cjs');
 const { MatchManager, MODES, summary } = require('./matches.cjs');
 const { ProcessBot } = require('./bots.cjs');
 const { Storage } = require('./storage.cjs');
+const { Updates } = require('./updates.cjs');
 
 const EXAMPLE_FILE = path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..'),
   'examples', 'bot.cjs');
@@ -13,15 +14,17 @@ const DEFAULT_BOT = { id: 'builtin', name: 'Базовый бот', type: 'built
 const api = new Knights();
 let storage;
 let matches;
+let updates;
 let window;
 let exiting = false;
+let shuttingDown = false;
 let accountWriting = false;
 
 function model() {
   const { accounts, bots } = storage.data;
   return { accounts: accounts.map(({ id, name, pending }) => ({ id, name, pending })),
     bots: [DEFAULT_BOT, ...bots], jobs: matches.list(), history: storage.data.history,
-    version: app.getVersion() };
+    version: app.getVersion(), update: updates.state };
 }
 
 function changed() {
@@ -70,6 +73,14 @@ function handle(name, handler) {
 
 function installHandlers() {
   handle('model', model);
+  handle('update-check', () => { void updates.check(); });
+  handle('update-open', () => shell.openExternal(updates.releaseUrl()));
+  handle('update-install', () => {
+    if (accountWriting || matches.list().some(job => matches.busy(job.accountId))) {
+      throw new Error('Завершите текущие запуски и подключение аккаунта перед перезапуском.');
+    }
+    updates.install();
+  });
   handle('site', kind => shell.openExternal(kind === 'help' ? `${SITE}/build-a-bot` : SITE));
   handle('copy-id', id => {
     if (!UUID.test(id)) throw new Error('Некорректный ID.');
@@ -232,8 +243,14 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     storage = new Storage(app.getPath('userData'), safeStorage);
     matches = new MatchManager(api, match => storage.appendMatch(match), changed);
+    const canInstall = app.isPackaged &&
+      (process.platform === 'win32' || (process.platform === 'linux' && process.env.APPIMAGE));
+    const native = canInstall ? require('electron-updater').autoUpdater : undefined;
+    updates = new Updates({ version: app.getVersion(), platform: process.platform,
+      arch: process.arch, packaged: app.isPackaged, native }, changed);
     installHandlers();
     createWindow();
+    updates.start();
   }).catch(error => {
     dialog.showErrorBox('Gladius Manager', error.message);
     app.quit();
@@ -242,6 +259,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', event => {
     if (exiting || !matches) return;
     event.preventDefault();
+    if (shuttingDown) return;
+    shuttingDown = true;
+    updates?.stop();
     matches.shutdown().finally(() => {
       exiting = true;
       app.quit();

@@ -1,6 +1,6 @@
 {
   "name": "gladius-manager",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Управление ботами и матчами Knights Fight",
   "license": "MIT",
   "author": "Olzhiro4ka",
@@ -14,7 +14,9 @@
     "check": "node scripts/check-syntax.cjs && npm test",
     "package": "electron-builder --publish never"
   },
-  "engines": { "node": ">=22.12.0" },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "devDependencies": {
     "electron": "45.7.0",
     "electron-builder": "26.18.0"
@@ -23,16 +25,48 @@
     "appId": "ru.gladius.manager",
     "productName": "Gladius Manager",
     "artifactName": "${name}-${version}-${os}-${arch}.${ext}",
-    "files": ["app/**", "LICENSE"],
-    "extraResources": [{ "from": "examples", "to": "examples" }],
+    "files": [
+      "app/**",
+      "LICENSE"
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "Olzhiro4ka",
+      "repo": "gladius-manager"
+    },
+    "extraResources": [
+      {
+        "from": "examples",
+        "to": "examples"
+      }
+    ],
     "mac": {
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "category": "public.app-category.utilities",
       "identity": "-",
       "hardenedRuntime": false,
       "notarize": false
     },
-    "win": { "target": ["nsis"] },
-    "linux": { "target": ["AppImage"], "category": "Utility" }
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "deleteAppDataOnUninstall": false
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Utility"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11",
+    "semver": "7.7.4"
   }
 }

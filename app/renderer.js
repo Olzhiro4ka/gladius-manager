@@ -258,6 +258,26 @@ function syncLaunch() {
     count > 1 ? 'Начать серию' : duel ? 'Создать дуэль' : 'Начать игру';
 }
 
+function renderUpdate(update) {
+  const { stage, version, progress } = update;
+  const message = {
+    idle: 'Можно проверить, вышла ли новая версия.',
+    checking: 'Проверяем GitHub…',
+    current: 'Установлена последняя версия.',
+    downloading: `Скачиваем версию ${version}${progress == null ? '…' : ` · ${progress}%`}`,
+    ready: `Версия ${version} скачана и установится после выхода из приложения.`,
+    available: `Версия ${version} вышла. Скачайте DMG с GitHub и замените приложение.`,
+    error: 'Не удалось получить обновление. Повторите проверку позже.',
+    unavailable: 'Проверка доступна в установленных сборках и при запуске из AppImage.'
+  }[stage];
+  if ($('update-status').textContent !== message) $('update-status').textContent = message;
+  $('update-check').hidden = ['ready', 'available', 'unavailable'].includes(stage);
+  $('update-check').disabled = ['checking', 'downloading'].includes(stage);
+  $('update-install').hidden = stage !== 'ready';
+  $('update-open').hidden = stage !== 'available';
+  $('update-shortcut').hidden = !['ready', 'available'].includes(stage);
+}
+
 async function refresh() {
   if (refreshPending) {
     refreshAgain = true;
@@ -270,6 +290,7 @@ async function refresh() {
       JSON.stringify([next.accounts, next.bots]);
     const historyChanged = JSON.stringify(data.history) !== JSON.stringify(next.history);
     data = next;
+    renderUpdate(data.update);
     if (settingsChanged || !$('version').textContent) {
       const accounts = data.accounts.filter(account => !account.pending);
       $('arena-accounts').textContent = `Аккаунты · ${accounts.length}`;
@@ -306,7 +327,7 @@ async function refresh() {
 function navigate(target) {
   view = target;
   for (const section of document.querySelectorAll('.view')) section.hidden = section.id !== target;
-  for (const item of document.querySelectorAll('nav [data-view]')) {
+  for (const item of document.querySelectorAll('nav [data-view]:not(#update-shortcut)')) {
     if (item.dataset.view === target) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   }
@@ -614,6 +635,10 @@ $('play-frame').addEventListener('click', () => {
     if (frameIndex >= replayFrames.length - 1) pause();
   }, 450);
 });
+
+for (const id of ['update-check', 'update-install', 'update-open']) {
+  $(id).addEventListener('click', () => action(() => api[id]()));
+}
 
 api.onChange(refresh);
 syncLaunch();

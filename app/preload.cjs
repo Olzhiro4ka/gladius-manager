@@ -2,7 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const channels = [
   'model', 'site', 'account-file', 'account-add', 'account-retry', 'choose-bot', 'bot-example',
-  'bot-add', 'bot-remove', 'start', 'stop', 'catalog', 'replay', 'stats', 'copy-id'
+  'bot-add', 'bot-remove', 'start', 'stop', 'catalog', 'replay', 'stats', 'copy-id',
+  'update-check', 'update-open', 'update-install'
 ];
 
 const api = Object.fromEntries(channels.map(channel => [channel, async args => {

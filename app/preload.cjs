@@ -1,0 +1,15 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+const channels = [
+  'model', 'site', 'account-file', 'account-add', 'account-retry', 'choose-bot', 'bot-example',
+  'bot-add', 'bot-remove', 'start', 'stop', 'catalog', 'replay', 'stats', 'copy-id'
+];
+
+const api = Object.fromEntries(channels.map(channel => [channel, async args => {
+  const { value, error } = await ipcRenderer.invoke(`manager:${channel}`, args);
+  if (error) throw new Error(error);
+  return value;
+}]));
+
+api.onChange = callback => ipcRenderer.on('manager:changed', () => callback());
+contextBridge.exposeInMainWorld('manager', api);

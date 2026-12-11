@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Gladius Manager</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="renderer.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">G</span><div>Gladius<small>Manager</small></div></div>
+    <nav aria-label="Разделы">
+      <button data-view="arena" aria-current="page"><span aria-hidden="true">◈</span> Арена</button>
+      <button data-view="bots"><span aria-hidden="true">⬡</span> Боты и аккаунты</button>
+      <button data-view="history"><span aria-hidden="true">≡</span> История</button>
+      <button data-view="matches"><span aria-hidden="true">▦</span> Матчи</button>
+      <button data-view="stats"><span aria-hidden="true">▥</span> Статистика</button>
+      <button data-view="about"><span aria-hidden="true">ⓘ</span> Информация</button>
+    </nav>
+    <button class="site-link" data-site="home">Сайт Knights Fight <span aria-hidden="true">↗</span></button>
+  </aside>
+
+  <main>
+    <div id="notice" role="status" hidden></div>
+
+    <section id="arena" class="view">
+      <header class="page-head"><div><h1>Арена</h1><p>Запускайте игры и следите за ботами.</p></div><span class="badge" id="arena-accounts"></span></header>
+      <div class="dashboard">
+        <article class="launch">
+          <h2>Запуск игры</h2>
+          <div id="onboarding">
+            <p>Подключите аккаунт Knights Fight, чтобы отправить бота в первый матч.</p>
+            <div class="actions">
+              <button class="primary" data-account="register">Зарегистрироваться</button>
+              <button data-account="login">Войти</button>
+            </div>
+          </div>
+          <form id="launch-form" hidden>
+            <div class="fields">
+              <label>Аккаунт<select id="launch-account" required></select></label>
+              <label>Бот<select id="launch-bot" required></select></label>
+            </div>
+            <fieldset>
+              <legend>Режим</legend>
+              <div class="segments">
+                <label><input type="radio" name="mode" value="ranked" checked><span>Рейтинг 1×1</span></label>
+                <label><input type="radio" name="mode" value="4ffa"><span>4FFA</span></label>
+                <label><input type="radio" name="mode" value="duel"><span>Дуэль</span></label>
+              </div>
+            </fieldset>
+            <label id="duel-field" hidden>ID чужой дуэли <small>Оставьте пустым, чтобы создать свою</small><input id="duel-id" placeholder="UUID дуэли" spellcheck="false"></label>
+            <div class="launch-footer">
+              <label>Игры<input type="number" id="game-count" min="1" max="100" value="1" required></label>
+              <button class="primary" type="submit" id="start-button">Начать игру</button>
+            </div>
+          </form>
+        </article>
+        <article class="sessions">
+          <div class="section-head"><h2>Запуски</h2><span class="badge" id="running-count"></span></div>
+          <div id="jobs"></div>
+        </article>
+      </div>
+      <div class="section-head lower"><h2>Последние игры</h2><button class="quiet" data-view="history">Вся история</button></div>
+      <div id="recent" class="records"></div>
+    </section>
+
+    <section id="bots" class="view" hidden>
+      <header class="page-head"><div><h1>Боты и аккаунты</h1><p>Выберите, какой код запускается от имени каждого аккаунта.</p></div></header>
+      <div class="section-head"><h2>Аккаунты Knights Fight</h2><button class="primary" data-account="login">Подключить аккаунт</button></div>
+      <div id="accounts" class="records"></div>
+      <div class="section-head lower"><h2>Боты</h2><button class="primary" id="add-bot">Подключить код</button></div>
+      <div id="bot-list" class="records"></div>
+    </section>
+
+    <section id="history" class="view" hidden>
+      <header class="page-head"><div><h1>История</h1><p>Матчи, завершённые в Gladius Manager.</p></div></header>
+      <div class="toolbar">
+        <label>Аккаунт<select id="history-account"></select></label>
+        <label>Режим<select id="history-mode"><option value="">Все режимы</option><option value="ranked">Рейтинг 1×1</option><option value="4ffa">4FFA</option><option value="duel">Дуэль</option></select></label>
+        <label class="grow">Поиск<input id="history-search" type="search" placeholder="Имя, бот или ID матча"></label>
+      </div>
+      <div id="history-list" class="records"></div><div id="history-pages" class="pager"></div>
+    </section>
+
+    <section id="matches" class="view" hidden>
+      <header class="page-head"><div><h1>Матчи</h1><p>Открывайте повторы Knights Fight из списка или по ID.</p></div><button id="refresh-catalog">Обновить список</button></header>
+      <form class="toolbar" id="match-search">
+        <label class="grow">Имя участника или ID<input id="match-query" type="search" placeholder="Поиск по матчам"></label>
+        <button type="submit">Открыть по ID</button>
+      </form>
+      <div id="catalog" class="records"></div><div id="catalog-pages" class="pager"></div>
+    </section>
+
+    <section id="stats" class="view" hidden>
+      <header class="page-head"><div><h1>Статистика</h1><p>Результаты запусков и рейтинг Knights Fight.</p></div></header>
+      <div class="section-head"><h2>Результаты приложения</h2><label>Аккаунт<select id="local-stats-account"></select></label></div>
+      <div id="local-stats" class="metrics"></div>
+      <div class="section-head lower"><h2>Рейтинг Knights Fight</h2></div>
+      <form id="stats-form" class="toolbar">
+        <label>Аккаунт<select id="stats-account" required></select></label>
+        <label>Лестница<select id="stats-ladder"><option value="ranked">Рейтинг 1×1</option><option value="4ffa">4FFA</option><option value="duels">Дуэли</option></select></label>
+        <button type="submit">Загрузить рейтинг</button>
+      </form>
+      <div id="server-stats" class="metrics"><p>Выберите аккаунт и режим.</p></div>
+    </section>
+
+    <section id="about" class="view" hidden>
+      <header class="page-head"><div><h1>Информация</h1><p>Gladius Manager <span id="version"></span></p></div></header>
+      <div class="info">
+        <article><h2>Как начать</h2><p>Зарегистрируйте аккаунт Knights Fight или войдите с существующим именем и секретом. На арене выберите аккаунт, бота и режим.</p><button data-account="login">Подключить аккаунт</button></article>
+        <article><h2>Что можно запустить</h2><p>Один матч или серию из 2–100 игр. Для дуэли по приглашению введите её ID. Каждый параллельный запуск использует свой аккаунт Knights Fight.</p></article>
+        <article><h2>Как подключить код</h2><p>Возьмите пример JavaScript или выберите исполняемый файл. Бот получает состояние матча через stdin и возвращает решение через stdout. Один ответ занимает одну строку JSON.</p><button id="about-example">Сохранить пример</button></article>
+        <article><h2>Данные и лицензия</h2><p>Секреты и ключи защищены системным хранилищем. История запусков и загруженные повторы хранятся на этом компьютере. Лицензия MIT.</p><button data-site="help">Документация Knights Fight</button></article>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <form id="account-form">
+      <div class="dialog-head"><h2 id="account-title">Подключение аккаунта</h2><button type="button" class="close" data-close aria-label="Закрыть">×</button></div>
+      <fieldset><legend>Способ подключения</legend><div class="segments">
+        <label><input type="radio" name="account-mode" value="register"><span>Регистрация</span></label>
+        <label><input type="radio" name="account-mode" value="login"><span>Вход</span></label>
+      </div></fieldset>
+      <p class="hint" id="account-help"></p>
+      <label>Имя игрока<input id="account-name" maxlength="50" required autocomplete="username"></label>
+      <label>Секрет<input id="account-secret" type="password" maxlength="100" required autocomplete="off"></label>
+      <p class="error" id="account-error" role="alert" hidden></p>
+      <div class="actions"><button type="submit" class="primary" id="account-submit"></button><button type="button" id="import-account">Импорт JSON</button></div>
+      <button type="button" class="quiet" data-site="help">Как устроена регистрация в Knights Fight ↗</button>
+    </form>
+  </dialog>
+
+  <dialog id="bot-dialog" aria-labelledby="bot-title">
+    <form id="bot-form">
+      <div class="dialog-head"><h2 id="bot-title">Подключение кода</h2><button type="button" class="close" data-close aria-label="Закрыть">×</button></div>
+      <label>Название бота<input id="bot-name" maxlength="60" required></label>
+      <label>Тип<select id="bot-type"><option value="script">JavaScript (.js, .cjs, .mjs)</option><option value="program">Исполняемый файл или интерпретатор</option></select></label>
+      <label>Файл<input id="bot-path" required placeholder="Абсолютный путь"></label>
+      <div class="actions"><button type="button" id="choose-bot">Выбрать файл</button><button type="button" id="save-example">Сохранить пример</button></div>
+      <label>Аргументы JSON <small>Например, ["путь/к/bot.py"] для Python</small><input id="bot-args" value="[]" spellcheck="false"></label>
+      <p class="hint">Проверка запускает выбранный код на вашем компьютере. Используйте файлы, которым доверяете.</p>
+      <p class="error" id="bot-error" role="alert" hidden></p>
+      <button type="submit" class="primary" id="bot-submit">Проверить и сохранить</button>
+    </form>
+  </dialog>
+
+  <dialog id="replay-dialog" class="replay" aria-labelledby="replay-title">
+    <div class="dialog-head"><h2 id="replay-title">Просмотр матча</h2><button type="button" class="close" data-close aria-label="Закрыть">×</button></div>
+    <p id="replay-status" role="status"></p>
+    <div id="replay-body" hidden>
+      <div class="replay-layout">
+        <canvas id="board" width="640" height="480" aria-label="Поле боя"></canvas>
+        <div><h3 id="frame-name"></h3><div id="fighters"></div><ul id="events"></ul></div>
+      </div>
+      <div id="playback" class="toolbar">
+        <button id="prev-frame" aria-label="Предыдущий кадр">←</button><button id="play-frame">Воспроизвести</button>
+        <button id="next-frame" aria-label="Следующий кадр">→</button><input id="frame-position" type="range" min="0" value="0" aria-label="Кадр повтора">
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,620 @@
+const $ = id => document.getElementById(id);
+const api = window.manager;
+const modes = { ranked: 'Рейтинг 1×1', '4ffa': '4FFA', duel: 'Дуэль' };
+const stages = { starting: 'Подготовка', queue: 'Ожидание соперников', playing: 'В матче',
+  done: 'Завершено', stopped: 'Остановлено', error: 'Ошибка' };
+const fighterColors = ['#eab66c', '#75c6ed', '#a8d7a1', '#e4a6cd'];
+const date = new Intl.DateTimeFormat('ru', { dateStyle: 'medium', timeStyle: 'short' });
+const PAGE_SIZE = 20;
+let data = { accounts: [], bots: [], history: [], jobs: [] };
+let view = 'arena';
+let catalog = null;
+let loadingCatalog = false;
+let catalogPage = 0;
+let historyPage = 0;
+let noticeTimer;
+let refreshPending = false;
+let refreshAgain = false;
+let botEditing;
+let replayRequest = 0;
+let replayFrames = [];
+let frameIndex = 0;
+let playback;
+let liveAccount;
+let liveFrame;
+
+function node(tag, name, className) {
+  const element = document.createElement(tag);
+  if (name != null) element.textContent = name;
+  if (className) element.className = className;
+  return element;
+}
+
+function button(name, handler) {
+  const element = node('button', name);
+  element.type = 'button';
+  element.addEventListener('click', handler);
+  return element;
+}
+
+function notify(message) {
+  $('notice').textContent = message;
+  $('notice').hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 6500);
+}
+
+function showError(id, message) {
+  $(id).textContent = message || '';
+  $(id).hidden = !message;
+}
+
+async function action(callback) {
+  try {
+    await callback();
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+function optionList(id, entries, blank) {
+  const select = $(id);
+  const old = select.value;
+  const options = entries.map(({ id, name }) => new Option(name, id));
+  if (blank) options.unshift(new Option(blank, ''));
+  if (!options.length) options.push(new Option('Подключите аккаунт', ''));
+  if (Array.from(select.options).some((option, index) =>
+    option.value !== options[index]?.value || option.text !== options[index]?.text) ||
+    select.options.length !== options.length) {
+    select.replaceChildren(...options);
+    if (options.some(option => option.value === old)) select.value = old;
+  }
+}
+
+function empty(container, message) {
+  container.replaceChildren(node('p', message, 'empty'));
+}
+
+function record(title, detail, actions = []) {
+  const row = node('div', null, 'record');
+  const copy = node('div', null, 'copy');
+  copy.append(node('strong', title), node('small', detail));
+  const buttons = node('div', null, 'actions');
+  buttons.append(...actions);
+  row.append(copy, buttons);
+  return row;
+}
+
+function formattedDate(value) {
+  return Number.isFinite(Date.parse(value)) ? date.format(new Date(value)) : '';
+}
+
+function result(match) {
+  if (match.winner) return match.winner.toLowerCase() === match.account.toLowerCase() ? 'Победа' : 'Поражение';
+  return match.draw ? 'Ничья' : 'Результат не опубликован';
+}
+
+function historyRow(match) {
+  return record(match.players.length ? match.players.join(' / ') : match.id,
+    [result(match), match.placement && `место ${match.placement}`, modes[match.mode], match.bot, formattedDate(match.ended)].filter(Boolean).join(' • '),
+    [button('Повтор', () => openReplay(match.id, match.mode))]);
+}
+
+function paginate(id, total, page, change) {
+  const count = Math.ceil(total / PAGE_SIZE);
+  const wrap = $(id);
+  wrap.hidden = count <= 1;
+  const back = button('←', () => change(-1));
+  back.disabled = page <= 0;
+  back.setAttribute('aria-label', 'Предыдущая страница');
+  const next = button('→', () => change(1));
+  next.disabled = page >= count - 1;
+  next.setAttribute('aria-label', 'Следующая страница');
+  wrap.replaceChildren(back, node('span', `${page + 1} / ${count}`), next);
+}
+
+function renderHistory() {
+  const account = $('history-account').value;
+  const mode = $('history-mode').value;
+  const query = $('history-search').value.trim().toLowerCase();
+  const matches = data.history.filter(match => (!account || match.accountId === account) &&
+    (!mode || match.mode === mode) &&
+    [match.id, match.account, match.bot, ...match.players].some(part => part.toLowerCase().includes(query)));
+  historyPage = Math.min(historyPage, Math.max(Math.ceil(matches.length / PAGE_SIZE) - 1, 0));
+  const list = $('history-list');
+  if (matches.length) list.replaceChildren(...matches.slice(historyPage * PAGE_SIZE,
+    (historyPage + 1) * PAGE_SIZE).map(historyRow));
+  else empty(list, 'Подходящих матчей пока нет.');
+  paginate('history-pages', matches.length, historyPage, delta => {
+    historyPage += delta;
+    renderHistory();
+  });
+}
+
+function renderCatalog() {
+  const wrap = $('catalog');
+  if (!catalog) return;
+  const query = $('match-query').value.trim().toLowerCase();
+  const filtered = catalog.filter(match => [match.id, ...match.players]
+    .some(part => part.toLowerCase().includes(query)));
+  catalogPage = Math.min(catalogPage, Math.max(Math.ceil(filtered.length / PAGE_SIZE) - 1, 0));
+  if (!filtered.length) empty(wrap, 'Совпадений нет. Повтор также можно открыть по ID.');
+  else wrap.replaceChildren(...filtered.slice(catalogPage * PAGE_SIZE, (catalogPage + 1) * PAGE_SIZE).map(match =>
+    record(match.players.join(' / ') || match.id, [
+      modes[match.mode], formattedDate(match.started), match.status === 'Finished' ? '' : 'Ещё идёт'
+    ].filter(Boolean).join(' • '), [button('Повтор', () => openReplay(match.id, match.mode))])));
+  paginate('catalog-pages', filtered.length, catalogPage, delta => {
+    catalogPage += delta;
+    renderCatalog();
+  });
+}
+
+async function loadCatalog() {
+  if (loadingCatalog) return;
+  loadingCatalog = true;
+  $('refresh-catalog').disabled = true;
+  if (!catalog) empty($('catalog'), 'Загружаем матчи…');
+  try {
+    catalog = (await api.catalog()).sort((a, b) => Date.parse(b.started) - Date.parse(a.started));
+    renderCatalog();
+  } catch (error) {
+    if (!catalog) empty($('catalog'), error.message);
+    else notify(error.message);
+  } finally {
+    loadingCatalog = false;
+    $('refresh-catalog').disabled = false;
+  }
+}
+
+function renderProfiles() {
+  const accounts = $('accounts');
+  if (!data.accounts.length) empty(accounts, 'Подключённых аккаунтов пока нет.');
+  else accounts.replaceChildren(...data.accounts.map(account =>
+    record(account.name, account.pending ? 'Подтвердите вход' : 'Подключён', account.pending ? [
+      button('Повторить вход', () => action(async () => {
+        await api['account-retry'](account.id);
+        notify('Аккаунт подключён.');
+      }))
+    ] : [])));
+  $('bot-list').replaceChildren(...data.bots.map(bot => record(bot.name,
+    bot.type === 'builtin' ? 'Встроенный • приближается к противнику и атакует' : bot.path,
+    bot.type === 'builtin' ? [] : [
+      button('Изменить', () => showBot(bot)),
+      button('Удалить', () => {
+        if (window.confirm(`Удалить профиль «${bot.name}»?`)) action(() => api['bot-remove'](bot.id));
+      })
+    ])));
+}
+
+function renderJobs() {
+  const active = job => ['starting', 'queue', 'playing'].includes(job.stage);
+  $('running-count').textContent = `Активные · ${data.jobs.filter(active).length}`;
+  if (!data.jobs.length) {
+    empty($('jobs'), 'Здесь появятся очередь, текущий матч и прогресс серии.');
+    return;
+  }
+  const lastFocus = document.activeElement?.dataset.jobAction;
+  $('jobs').replaceChildren(...data.jobs.map(job => {
+    const row = node('div', null, 'job');
+    const copy = node('div', null, 'copy');
+    const details = [modes[job.mode], stages[job.stage]];
+    if (job.stage === 'playing') details.push(`ход ${job.turn}`);
+    if (active(job) && job.stopping) details.push('остановка запрошена');
+    copy.append(node('strong', `${job.account} / ${job.bot}`), node('small', details.join(' • ')));
+    const controls = node('div', null, 'actions');
+    function control(label, key, handler) {
+      const item = button(label, handler);
+      item.dataset.jobAction = `${job.accountId}-${key}`;
+      controls.append(item);
+    }
+    if (job.duelId && job.stage === 'queue') control('Скопировать ID', 'duel', () => action(async () => {
+      await api['copy-id'](job.duelId);
+      notify(`ID дуэли скопирован: ${job.duelId}`);
+    }));
+    if (job.matchId) control(job.stage === 'playing' ? 'Смотреть' : 'Повтор', 'watch',
+      () => job.stage === 'playing' ? openLive(job) : openReplay(job.matchId, job.mode));
+    if (active(job) && !job.stopping) control('Стоп', 'stop', () => action(() => api.stop(job.accountId)));
+    const progress = node('progress');
+    progress.max = job.games;
+    progress.value = job.completed;
+    progress.setAttribute('aria-label', `Завершено ${job.completed} из ${job.games}`);
+    row.append(copy, controls, node('small', `${job.completed} / ${job.games}`), progress);
+    if (job.note) row.append(node('p', job.note, 'job-note'));
+    return row;
+  }));
+  if (lastFocus) [...$('jobs').querySelectorAll('button')].find(item =>
+    item.dataset.jobAction === lastFocus)?.focus({ preventScroll: true });
+}
+
+function renderMetrics(id, entries) {
+  $(id).replaceChildren(...entries.map(([label, number]) => {
+    const metric = node('div', null, 'metric');
+    metric.append(node('small', label), node('strong', number ?? '—'));
+    return metric;
+  }));
+}
+
+function localStats() {
+  const account = $('local-stats-account').value;
+  const games = data.history.filter(match => !account || match.accountId === account);
+  const results = games.map(result);
+  const wins = results.filter(value => value === 'Победа').length;
+  const losses = results.filter(value => value === 'Поражение').length;
+  const draws = results.filter(value => value === 'Ничья').length;
+  const known = wins + losses + draws;
+  renderMetrics('local-stats', [
+    ['Матчи', games.length], ['Победы', wins], ['Поражения', losses], ['Ничьи', draws],
+    ['Доля побед', known ? `${Math.round(wins * 100 / known)}%` : null]
+  ]);
+}
+
+function syncLaunch() {
+  const duel = document.querySelector('input[name="mode"]:checked').value === 'duel';
+  $('duel-field').hidden = !duel;
+  const joining = duel && Boolean($('duel-id').value.trim());
+  $('game-count').disabled = joining;
+  const count = joining ? 1 : Number($('game-count').value);
+  $('start-button').textContent = joining ? 'Войти в дуэль' :
+    count > 1 ? 'Начать серию' : duel ? 'Создать дуэль' : 'Начать игру';
+}
+
+async function refresh() {
+  if (refreshPending) {
+    refreshAgain = true;
+    return;
+  }
+  refreshPending = true;
+  try {
+    const next = await api.model();
+    const settingsChanged = JSON.stringify([data.accounts, data.bots]) !==
+      JSON.stringify([next.accounts, next.bots]);
+    const historyChanged = JSON.stringify(data.history) !== JSON.stringify(next.history);
+    data = next;
+    if (settingsChanged || !$('version').textContent) {
+      const accounts = data.accounts.filter(account => !account.pending);
+      $('arena-accounts').textContent = `Аккаунты · ${accounts.length}`;
+      $('onboarding').hidden = accounts.length > 0;
+      $('launch-form').hidden = accounts.length === 0;
+      optionList('launch-account', accounts);
+      optionList('launch-bot', data.bots);
+      optionList('stats-account', accounts);
+      optionList('history-account', data.accounts, 'Все аккаунты');
+      optionList('local-stats-account', data.accounts, 'Все аккаунты');
+      renderProfiles();
+      $('version').textContent = data.version;
+    }
+    if (historyChanged || !$('recent').childElementCount) {
+      const recent = $('recent');
+      if (data.history.length) recent.replaceChildren(...data.history.slice(0, 5).map(historyRow));
+      else empty(recent, 'Завершённые игры будут доступны здесь.');
+    }
+    if (view === 'arena') renderJobs();
+    if (view === 'history' && (settingsChanged || historyChanged)) renderHistory();
+    if (view === 'stats' && (settingsChanged || historyChanged)) localStats();
+    if (liveAccount) renderLive();
+  } catch (error) {
+    notify(error.message);
+  } finally {
+    refreshPending = false;
+    if (refreshAgain) {
+      refreshAgain = false;
+      refresh();
+    }
+  }
+}
+
+function navigate(target) {
+  view = target;
+  for (const section of document.querySelectorAll('.view')) section.hidden = section.id !== target;
+  for (const item of document.querySelectorAll('nav [data-view]')) {
+    if (item.dataset.view === target) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  }
+  window.scrollTo(0, 0);
+  if (target === 'arena') renderJobs();
+  if (target === 'history') renderHistory();
+  if (target === 'matches' && !catalog) loadCatalog();
+  if (target === 'stats') localStats();
+}
+
+document.querySelectorAll('[data-view]').forEach(item =>
+  item.addEventListener('click', () => navigate(item.dataset.view)));
+document.querySelectorAll('[data-site]').forEach(item =>
+  item.addEventListener('click', () => action(() => api.site(item.dataset.site))));
+document.querySelectorAll('[data-close]').forEach(item =>
+  item.addEventListener('click', () => item.closest('dialog').close()));
+
+$('launch-form').addEventListener('input', syncLaunch);
+$('launch-form').addEventListener('submit', event => {
+  event.preventDefault();
+  action(() => {
+    const mode = document.querySelector('input[name="mode"]:checked').value;
+    const duelId = mode === 'duel' ? $('duel-id').value.trim() : '';
+    return api.start({ accountId: $('launch-account').value, botId: $('launch-bot').value,
+      games: duelId ? 1 : Number($('game-count').value), mode, duelId });
+  });
+});
+
+function setupMode() {
+  const register = document.querySelector('input[name="account-mode"]:checked').value === 'register';
+  $('account-help').textContent = register ?
+    'Придумайте свободное имя и уникальный секрет. Аккаунт создаётся на сервере Knights Fight.' :
+    'Введите имя и секрет, с которыми регистрировались в Knights Fight.';
+  $('account-submit').textContent = register ? 'Создать аккаунт' : 'Подключить';
+  $('import-account').hidden = register;
+  return register;
+}
+
+document.querySelectorAll('[data-account]').forEach(button => button.addEventListener('click', () => {
+  $('account-form').reset();
+  document.querySelector(`input[name="account-mode"][value="${button.dataset.account}"]`).checked = true;
+  setupMode();
+  showError('account-error', '');
+  $('account-dialog').showModal();
+}));
+document.querySelectorAll('input[name="account-mode"]').forEach(input =>
+  input.addEventListener('change', setupMode));
+$('account-dialog').addEventListener('close', () => { $('account-secret').value = ''; });
+$('import-account').addEventListener('click', () => action(async () => {
+  const access = await api['account-file']();
+  if (access) {
+    $('account-name').value = access.name;
+    $('account-secret').value = access.secret;
+  }
+}));
+$('account-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const register = setupMode();
+  showError('account-error', '');
+  $('account-submit').disabled = true;
+  try {
+    await api['account-add']({ name: $('account-name').value, secret: $('account-secret').value, register });
+    $('account-dialog').close();
+    notify('Аккаунт подключён.');
+  } catch (error) {
+    showError('account-error', error.message);
+  } finally {
+    $('account-submit').disabled = false;
+  }
+});
+
+function showBot(bot) {
+  botEditing = bot?.id;
+  $('bot-form').reset();
+  $('bot-name').value = bot?.name || '';
+  $('bot-type').value = bot?.type || 'script';
+  $('bot-path').value = bot?.path || '';
+  $('bot-args').value = JSON.stringify(bot?.args || []);
+  showError('bot-error', '');
+  $('bot-dialog').showModal();
+}
+
+$('add-bot').addEventListener('click', () => showBot());
+$('choose-bot').addEventListener('click', () => action(async () => {
+  const file = await api['choose-bot']($('bot-type').value);
+  if (file) $('bot-path').value = file;
+}));
+$('save-example').addEventListener('click', () => action(async () => {
+  const file = await api['bot-example']();
+  if (file) {
+    $('bot-type').value = 'script';
+    $('bot-path').value = file;
+    if (!$('bot-name').value) $('bot-name').value = 'Мой бот';
+  }
+}));
+$('about-example').addEventListener('click', () => action(() => api['bot-example']()));
+$('bot-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  showError('bot-error', '');
+  $('bot-submit').disabled = true;
+  try {
+    let args;
+    try {
+      args = JSON.parse($('bot-args').value || '[]');
+    } catch {
+      throw new Error('Аргументы должны быть списком строк JSON.');
+    }
+    await api['bot-add']({ id: botEditing, name: $('bot-name').value,
+      type: $('bot-type').value, path: $('bot-path').value, args });
+    $('bot-dialog').close();
+    notify('Бот прошёл проверку и сохранён.');
+  } catch (error) {
+    showError('bot-error', error.message);
+  } finally {
+    $('bot-submit').disabled = false;
+  }
+});
+
+for (const id of ['history-account', 'history-mode', 'history-search']) {
+  $(id).addEventListener('input', () => { historyPage = 0; renderHistory(); });
+}
+$('refresh-catalog').addEventListener('click', loadCatalog);
+$('match-query').addEventListener('input', () => { catalogPage = 0; renderCatalog(); });
+$('match-search').addEventListener('submit', event => {
+  event.preventDefault();
+  openReplay($('match-query').value.trim());
+});
+
+$('local-stats-account').addEventListener('change', localStats);
+$('stats-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = event.submitter;
+  submit.disabled = true;
+  $('server-stats').replaceChildren(node('p', 'Загружаем рейтинг…'));
+  try {
+    const rating = await api.stats({ accountId: $('stats-account').value, ladder: $('stats-ladder').value });
+    if (!rating) $('server-stats').replaceChildren(node('p', 'Аккаунта пока нет в этом рейтинге.'));
+    else renderMetrics('server-stats', [
+      ['Место', rating.rank], ['Рейтинг', rating.rating], ['Очки', rating.score],
+      ['Игры', rating.games], ['Победы', rating.wins], ['Поражения', rating.losses],
+      ['Ничьи', rating.draws], ['Доля побед', Number.isFinite(rating.winRate) ? `${Math.round(rating.winRate)}%` : null]
+    ].filter(([label, value]) => label === 'Место' || value != null));
+  } catch (error) {
+    $('server-stats').replaceChildren(node('p', error.message));
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+function pause() {
+  clearInterval(playback);
+  playback = undefined;
+  $('play-frame').textContent = 'Воспроизвести';
+}
+
+function prepareReplay(title) {
+  pause();
+  liveAccount = undefined;
+  liveFrame = undefined;
+  replayFrames = [];
+  $('replay-title').textContent = title;
+  $('replay-status').textContent = 'Загружаем состояние матча…';
+  $('replay-body').hidden = true;
+  if (!$('replay-dialog').open) $('replay-dialog').showModal();
+  return ++replayRequest;
+}
+
+async function openReplay(id, mode) {
+  const request = prepareReplay('Повтор матча');
+  try {
+    const frames = await api.replay({ id, mode });
+    if (request !== replayRequest) return;
+    replayFrames = frames;
+    $('replay-status').textContent = id;
+    $('replay-body').hidden = false;
+    $('playback').hidden = false;
+    $('frame-position').max = frames.length - 1;
+    showFrame(0);
+  } catch (error) {
+    if (request === replayRequest) $('replay-status').textContent = error.message;
+  }
+}
+
+function openLive(job) {
+  prepareReplay('Матч в эфире');
+  liveAccount = job.accountId;
+  $('playback').hidden = true;
+  renderLive();
+}
+
+function renderLive() {
+  const job = data.jobs.find(item => item.accountId === liveAccount);
+  if (!job) return;
+  $('replay-status').textContent = [job.matchId, stages[job.stage]].filter(Boolean).join(' • ');
+  if (!job.frame) return;
+  liveFrame ||= job.frame;
+  $('replay-body').hidden = false;
+  drawFrame(job.frame, liveFrame.state);
+}
+
+function showFrame(index) {
+  frameIndex = Math.max(0, Math.min(Number(index), replayFrames.length - 1));
+  $('frame-position').value = frameIndex;
+  $('prev-frame').disabled = frameIndex === 0;
+  $('next-frame').disabled = frameIndex >= replayFrames.length - 1;
+  $('play-frame').disabled = replayFrames.length < 2;
+  const frame = replayFrames[frameIndex];
+  if (frame) drawFrame(frame, replayFrames[0].state);
+}
+
+function drawFrame({ state, events = [] }, original) {
+  const fighters = state.fighters || [state.fighter1, state.fighter2].filter(Boolean);
+  $('frame-name').textContent = Number.isInteger(state.turnNumber) ? `Ход ${state.turnNumber}` : 'Состояние боя';
+  $('fighters').replaceChildren(...fighters.map((fighter, index) => {
+    const item = node('div');
+    const equipment = [fighter.mainWeapon, fighter.offhandItem].filter(value => value && value !== 'None');
+    const meter = node('progress');
+    meter.max = Math.max(1, fighter.maxHitPoints || fighter.hitPoints || 1);
+    meter.value = Math.max(0, fighter.hitPoints || 0);
+    meter.setAttribute('aria-label', `Здоровье: ${fighter.name}`);
+    item.append(node('strong', `${index + 1}. ${fighter.name}`), meter,
+      node('small', [`${fighter.hitPoints ?? '—'}/${fighter.maxHitPoints ?? '—'} HP`, ...equipment].join(' • ')));
+    return item;
+  }));
+  $('events').replaceChildren(...events.map(event =>
+    node('li', [event.subjectId, event.description || event.eventType].filter(Boolean).join(' '))));
+  drawBoard(state, original, fighters);
+}
+
+function drawBoard(state, original, fighters) {
+  const canvas = $('board');
+  const ctx = canvas.getContext('2d');
+  const min = original.boundsMin || state.boundsMin;
+  const max = original.boundsMax || state.boundsMax;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#172735';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!min || !max || !Number.isInteger(max.x - min.x) || !Number.isInteger(max.y - min.y)) return;
+  const cols = max.x - min.x + 1;
+  const rows = max.y - min.y + 1;
+  if (cols <= 0 || rows <= 0 || cols > 256 || rows > 256) return;
+  const cell = Math.min((canvas.width - 30) / cols, (canvas.height - 30) / rows);
+  const x = value => (canvas.width - cols * cell) / 2 + (value - min.x) * cell;
+  const y = value => (canvas.height - rows * cell) / 2 + (value - min.y) * cell;
+  const lower = state.boundsMin || min;
+  const upper = state.boundsMax || max;
+  ctx.fillStyle = '#2c4b50';
+  ctx.fillRect(x(lower.x), y(lower.y), (upper.x - lower.x + 1) * cell, (upper.y - lower.y + 1) * cell);
+  ctx.strokeStyle = '#567079';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i <= cols; i++) {
+    ctx.moveTo(x(min.x + i), y(min.y));
+    ctx.lineTo(x(min.x + i), y(max.y + 1));
+  }
+  for (let i = 0; i <= rows; i++) {
+    ctx.moveTo(x(min.x), y(min.y + i));
+    ctx.lineTo(x(max.x + 1), y(min.y + i));
+  }
+  ctx.stroke();
+  const vectors = { North: [0, -1], East: [1, 0], South: [0, 1], West: [-1, 0] };
+  fighters.forEach(({ position, direction, hitPoints }, index) => {
+    if (!position) return;
+    const overlapping = fighters.filter(other => other.position?.x === position.x && other.position?.y === position.y);
+    const slot = overlapping.findIndex(other => other === fighters[index]);
+    const shift = overlapping.length > 1 ? (slot - (overlapping.length - 1) / 2) * cell * .28 : 0;
+    const cx = x(position.x) + cell / 2 + shift;
+    const cy = y(position.y) + cell / 2;
+    const radius = cell * (overlapping.length > 1 ? .17 : .3);
+    const [dx, dy] = vectors[direction] || [0, 0];
+    ctx.globalAlpha = hitPoints > 0 ? 1 : .45;
+    ctx.fillStyle = fighterColors[index % fighterColors.length];
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = Math.max(2, cell * .08);
+    ctx.beginPath();
+    ctx.moveTo(cx + dx * radius, cy + dy * radius);
+    ctx.lineTo(cx + dx * (radius + cell * .15), cy + dy * (radius + cell * .15));
+    ctx.stroke();
+    ctx.fillStyle = '#172635';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `bold ${Math.max(9, radius * 1.3)}px system-ui`;
+    ctx.fillText(String(index + 1), cx, cy);
+    ctx.globalAlpha = 1;
+  });
+}
+
+$('replay-dialog').addEventListener('close', () => {
+  ++replayRequest;
+  liveAccount = undefined;
+  pause();
+});
+$('frame-position').addEventListener('input', event => { pause(); showFrame(event.target.value); });
+$('prev-frame').addEventListener('click', () => { pause(); showFrame(frameIndex - 1); });
+$('next-frame').addEventListener('click', () => { pause(); showFrame(frameIndex + 1); });
+$('play-frame').addEventListener('click', () => {
+  if (playback) return pause();
+  if (frameIndex >= replayFrames.length - 1) showFrame(0);
+  $('play-frame').textContent = 'Пауза';
+  playback = setInterval(() => {
+    showFrame(frameIndex + 1);
+    if (frameIndex >= replayFrames.length - 1) pause();
+  }, 450);
+});
+
+api.onChange(refresh);
+syncLaunch();
+refresh();

@@ -1,0 +1,77 @@
+name: Проверка и сборка
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Проверить синтаксис
+        run: |
+          for file in app/*.cjs app/*.js examples/*.cjs; do
+            node --check "$file" || exit 1
+          done
+
+  packages:
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    needs: checks
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: --mac --arm64
+          - runner: macos-15-intel
+            target: --mac --x64
+          - runner: windows-2022
+            target: --win --x64
+          - runner: ubuntu-22.04
+            target: --linux --x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run package -- ${{ matrix.target }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gladius-manager-${{ matrix.runner }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+            dist/*.AppImage
+          if-no-files-found: error
+      - name: Добавить сборку в релиз
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          shopt -s nullglob
+          files=(dist/*.dmg dist/*.zip dist/*.exe dist/*.AppImage)
+          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber

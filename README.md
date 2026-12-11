@@ -115,8 +115,8 @@ npm ci
 npm start
 ```
 
-`npm test` выполняет локальные проверки регистрации, входа, UDP, ботов и очереди
-с подменёнными ответами сервера. `npm run package` создаёт установочные файлы
+`npm run check` проверяет синтаксис и запускает тесты. `npm test` запускает
+только тесты. `npm run package` создаёт установочные файлы
 в `dist/`. При создании релиза GitHub Actions собирает и прикрепляет пакеты
 для macOS, Windows и Linux.
 
@@ -125,6 +125,11 @@ npm start
 `GLADIUS_UDP_HOST` и `GLADIUS_UDP_PORT` перед запуском.
 
 [Knights Fight](https://knights-fight.ru/) • [Build a Bot](https://knights-fight.ru/build-a-bot) • [API](https://knights-fight.ru/api/swagger)
+
+## Как внести изменения
+
+[Правила контрибуции](CONTRIBUTING.md) описывают локальные проверки, pull request
+и выпуск релизов.
 
 ## Лицензия
 

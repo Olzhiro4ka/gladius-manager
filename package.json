@@ -11,6 +11,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
+    "check": "node scripts/check-syntax.cjs && npm test",
     "package": "electron-builder --publish never"
   },
   "engines": { "node": ">=22.12.0" },

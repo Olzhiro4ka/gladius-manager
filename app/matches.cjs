@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto');
+const { playerRating, matchElo } = require('./rating.cjs');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { createBot } = require('./bots.cjs');
 const { HttpError, UUID, fighters, matchPath, udp } = require('./knights.cjs');
@@ -292,6 +293,7 @@ class MatchManager {
       await actor.ready?.();
       while (view.completed < view.games && !waiting.aborted) {
         report({ stage: 'queue', matchId: '', duelId: duelId || '', note: '', frame: null });
+        const before = await playerRating(this.api, account.name, view.mode, waiting).catch(() => null);
         const session = await this.api.login(account, waiting);
         waiting.throwIfAborted();
         const connection = this.udp(session, account.name);
@@ -307,6 +309,8 @@ class MatchManager {
           const match = { id, accountId: account.id, account: account.name, bot: bot.name,
             mode: view.mode, ...matchResult(state, account.name), ended: new Date().toISOString() };
           this.save(match);
+          const elo = await matchElo(this.api, account.name, view.mode, id, before, quit).catch(() => null);
+          if (elo) this.save({ ...match, elo });
           report({ completed: view.completed + 1 });
           if (botError) throw new Error(`Матч сохранён. Бот сообщил об ошибке: ${botError}`);
           if (sent && !executed) {

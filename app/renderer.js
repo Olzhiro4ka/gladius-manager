@@ -106,9 +106,14 @@ function result(match) {
   return match.draw ? 'Ничья' : 'Результат не опубликован';
 }
 
+function signed(number) {
+  return number > 0 ? '+' + number : String(number);
+}
+
 function historyRow(match) {
   return record(match.players.length ? match.players.join(' / ') : match.id,
-    [result(match), match.placement && `место ${match.placement}`, modes[match.mode], match.bot, formattedDate(match.ended)].filter(Boolean).join(' • '),
+    [result(match), match.placement && `место ${match.placement}`, modes[match.mode], match.bot,
+      match.elo && `Elo ${match.elo.before} → ${match.elo.after} (${signed(match.elo.delta)})`, formattedDate(match.ended)].filter(Boolean).join(' • '),
     [button('Повтор', () => openReplay(match.id, match.mode))]);
 }
 
@@ -188,14 +193,21 @@ function renderProfiles() {
         notify('Аккаунт подключён.');
       }))
     ] : [])));
-  $('bot-list').replaceChildren(...data.bots.map(bot => record(bot.name,
-    bot.type === 'builtin' ? 'Встроенный • приближается к противнику и атакует' : bot.path,
-    bot.type === 'builtin' ? [] : [
-      button('Изменить', () => showBot(bot)),
-      button('Удалить', () => {
-        if (window.confirm(`Удалить профиль «${bot.name}»?`)) action(() => api['bot-remove'](bot.id));
-      })
-    ])));
+  $('bot-list').replaceChildren(...data.bots.map(bot => {
+    if (bot.type === 'ee-nota') {
+      return record(bot.name, bot.path, [
+        button('Открыть папку', () => action(() => api['ee-open-project']()))
+      ]);
+    }
+    const builtin = bot.type === 'builtin';
+    return record(bot.name, builtin ? 'Встроенный • приближается к противнику и атакует' : bot.path,
+      builtin ? [] : [
+        button('Изменить', () => showBot(bot)),
+        button('Удалить', () => {
+          if (window.confirm(`Удалить профиль «${bot.name}»?`)) action(() => api['bot-remove'](bot.id));
+        })
+      ]);
+  }));
 }
 
 function renderJobs() {
@@ -262,13 +274,21 @@ function localStats() {
   ]);
 }
 
+function syncLaunchBots(preferProject = false) {
+  const account = data.accounts.find(item => item.id === $('launch-account').value);
+  const bots = data.bots.filter(bot => bot.type !== 'ee-nota' || account?.name === 'EE_nota');
+  optionList('launch-bot', bots);
+  if (preferProject && bots[0]?.type === 'ee-nota') $('launch-bot').value = bots[0].id;
+}
+
 function syncLaunch() {
+  const projectBot = $('launch-bot').value === 'ee-nota-project';
   const duel = document.querySelector('input[name="mode"]:checked').value === 'duel';
   $('duel-field').hidden = !duel;
   const joining = duel && Boolean($('duel-id').value.trim());
-  $('game-count').disabled = joining;
+  $('game-count').disabled = joining || (duel && projectBot);
   const count = joining ? 1 : Number($('game-count').value);
-  $('start-button').textContent = joining ? 'Войти в дуэль' :
+  $('start-button').textContent = projectBot ? 'Открыть очередь EE_nota' : joining ? 'Войти в дуэль' :
     count > 1 ? 'Начать серию' : duel ? 'Создать дуэль' : 'Начать игру';
 }
 
@@ -315,7 +335,8 @@ async function refresh() {
       $('onboarding').hidden = accounts.length > 0;
       $('launch-form').hidden = accounts.length === 0;
       optionList('launch-account', accounts);
-      optionList('launch-bot', data.bots);
+      syncLaunchBots();
+      syncLaunch();
       optionList('stats-account', accounts);
       optionList('history-account', data.accounts, 'Все аккаунты');
       optionList('local-stats-account', data.accounts, 'Все аккаунты');
@@ -329,7 +350,10 @@ async function refresh() {
     }
     if (view === 'arena') renderJobs();
     if (view === 'history' && (settingsChanged || historyChanged)) renderHistory();
-    if (view === 'stats' && (settingsChanged || historyChanged)) localStats();
+    if (view === 'stats' && (settingsChanged || historyChanged)) {
+      localStats();
+      showEloCharts();
+    }
     if (liveAccount) renderLive();
   } catch (error) {
     notify(error.message);
@@ -353,7 +377,12 @@ function navigate(target) {
   if (target === 'arena') renderJobs();
   if (target === 'history') renderHistory();
   if (target === 'matches' && !catalog) loadCatalog();
-  if (target === 'stats') localStats();
+  if (target === 'stats') {
+    localStats();
+    showEloCharts();
+  }
+  if (target === 'ee-nota') window.dispatchEvent(new Event('ee-nota-open'));
+
 }
 
 document.querySelectorAll('[data-view]').forEach(item =>
@@ -363,16 +392,27 @@ document.querySelectorAll('[data-site]').forEach(item =>
 document.querySelectorAll('[data-close]').forEach(item =>
   item.addEventListener('click', () => item.closest('dialog').close()));
 
+$('launch-account').addEventListener('change', () => {
+  syncLaunchBots(true);
+  syncLaunch();
+});
 $('launch-form').addEventListener('input', syncLaunch);
 $('launch-form').addEventListener('submit', event => {
   event.preventDefault();
   const mode = document.querySelector('input[name="mode"]:checked').value;
   const duelId = mode === 'duel' ? $('duel-id').value.trim() : '';
   const games = duelId ? 1 : Number($('game-count').value);
+  const botId = $('launch-bot').value;
+  if (botId === 'ee-nota-project') {
+    navigate('ee-nota');
+    window.dispatchEvent(new CustomEvent('ee-nota-queue', {
+      detail: { mode, count: mode === 'duel' ? 1 : games, duelId }
+    }));
+    return;
+  }
   const errorTitle = duelId ? 'Не удалось войти в дуэль' :
     games > 1 ? 'Не удалось запустить серию' : 'Не удалось запустить игру';
-  action(() => api.start({ accountId: $('launch-account').value, botId: $('launch-bot').value,
-    games, mode, duelId }), errorTitle);
+  action(() => api.start({ accountId: $('launch-account').value, botId, games, mode, duelId }), errorTitle);
 });
 
 function setupMode() {
@@ -475,22 +515,84 @@ $('match-search').addEventListener('submit', event => {
   openReplay($('match-query').value.trim());
 });
 
+function ratingPoints(days) {
+  return (days || []).filter(day => Number.isFinite(day.rating) && typeof day.date === 'string')
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(day => ({ rating: day.rating, label: `${day.date} · ${day.rating}` }));
+}
+
+function drawEloChart(figure, points, title) {
+  const canvas = figure.querySelector('canvas');
+  const empty = figure.querySelector('p');
+  const details = figure.querySelector('details');
+  figure.hidden = !empty && !points.length;
+  canvas.hidden = details.hidden = !points.length;
+  if (empty) empty.hidden = Boolean(points.length);
+  if (!points.length) return;
+  figure.querySelector('ul').replaceChildren(...points.map(point => node('li', point.label)));
+  const values = points.map(point => point.rating);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  figure.querySelector('figcaption').textContent = title + ' · ' + (low === high ? low : `${low}–${high}`);
+  const chart = canvas.getContext('2d');
+  chart.clearRect(0, 0, canvas.width, canvas.height);
+  chart.strokeStyle = '#61dbbd';
+  chart.lineWidth = 3;
+  chart.beginPath();
+  points.forEach(({ rating }, index) => {
+    const x = points.length === 1 ? canvas.width / 2 : 12 + index * (canvas.width - 24) / (points.length - 1);
+    const y = low === high ? canvas.height / 2 : 12 + (canvas.height - 24) * (high - rating) / (high - low);
+    if (!index) chart.moveTo(x, y);
+    chart.lineTo(x + (points.length === 1 ? 2 : 0), y);
+  });
+  chart.stroke();
+}
+
+let displayedRating;
+let ratingRequest = 0;
+
+function showEloCharts() {
+  const accountId = $('stats-account').value;
+  const ladder = $('stats-ladder').value;
+  const mode = ladder === 'duels' ? 'duel' : ladder;
+  $('elo-charts').hidden = !accountId;
+  drawEloChart($('server-elo'), ratingPoints(displayedRating?.days), 'Elo за 30 дней');
+  const confirmed = data.history.filter(match => match.accountId === accountId && match.mode === mode && match.elo)
+    .slice(0, 100).reverse();
+  drawEloChart($('match-elo'), confirmed.map(match => ({ rating: match.elo.after,
+    label: `${formattedDate(match.ended)} · ${match.elo.before} → ${match.elo.after} (${signed(match.elo.delta)})` })),
+  'Elo после каждого матча');
+}
+
+for (const id of ['stats-account', 'stats-ladder']) {
+  $(id).addEventListener('change', () => {
+    ratingRequest++;
+    displayedRating = null;
+    $('server-stats').replaceChildren(node('p', 'Загрузите рейтинг выбранного аккаунта.'));
+    showEloCharts();
+  });
+}
 $('local-stats-account').addEventListener('change', localStats);
 $('stats-form').addEventListener('submit', async event => {
   event.preventDefault();
+  const request = ++ratingRequest;
   const submit = event.submitter;
   submit.disabled = true;
   $('server-stats').replaceChildren(node('p', 'Загружаем рейтинг…'));
   try {
     const rating = await api.stats({ accountId: $('stats-account').value, ladder: $('stats-ladder').value });
+    if (request !== ratingRequest) return;
+    displayedRating = rating;
+    showEloCharts();
     if (!rating) $('server-stats').replaceChildren(node('p', 'Аккаунта пока нет в этом рейтинге.'));
     else renderMetrics('server-stats', [
-      ['Место', rating.rank], ['Рейтинг', rating.rating], ['Очки', rating.score],
+      ['Место', rating.rank], ['Рейтинг', rating.rating],
+      ['За 7 дней', Number.isFinite(rating.change7Days) ? signed(rating.change7Days) : null], ['Очки', rating.score],
       ['Игры', rating.games], ['Победы', rating.wins], ['Поражения', rating.losses],
       ['Ничьи', rating.draws], ['Доля побед', Number.isFinite(rating.winRate) ? `${Math.round(rating.winRate)}%` : null]
     ].filter(([label, value]) => label === 'Место' || value != null));
   } catch (error) {
-    $('server-stats').replaceChildren(node('p', error.message));
+    if (request === ratingRequest) $('server-stats').replaceChildren(node('p', error.message));
   } finally {
     submit.disabled = false;
   }
@@ -514,10 +616,11 @@ function prepareReplay(title) {
   return ++replayRequest;
 }
 
-async function openReplay(id, mode) {
+async function openReplay(id, mode, season) {
   const request = prepareReplay('Повтор матча');
   try {
-    const frames = await api.replay({ id, mode });
+    const local = season && await api['ee-replay']({ id, season });
+    const frames = local?.length ? local : await api.replay({ id, mode });
     if (request !== replayRequest) return;
     replayFrames = frames;
     $('replay-status').textContent = id;
@@ -664,3 +767,7 @@ for (const id of ['update-check', 'update-install', 'update-open']) {
 api.onChange(refresh);
 syncLaunch();
 refresh();
+
+window.addEventListener('ee-nota-replay', ({ detail }) => {
+  void openReplay(detail.id, detail.mode, detail.season);
+});

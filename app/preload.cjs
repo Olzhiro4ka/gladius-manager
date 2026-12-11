@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const channels = [
   'model', 'site', 'account-file', 'account-add', 'account-retry', 'choose-bot', 'bot-example',
   'bot-add', 'bot-remove', 'start', 'stop', 'catalog', 'replay', 'stats', 'copy-id',
+  'ee-project', 'ee-open-project', 'ee-choose-project', 'ee-task', 'ee-replay', 'ee-start', 'ee-stop', 'ee-status',
   'update-check', 'update-open', 'update-install'
 ];
 

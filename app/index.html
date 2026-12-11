@@ -5,18 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Gladius Manager</title>
+  <link rel="icon" href="brand.png">
   <link rel="stylesheet" href="style.css">
   <script defer src="renderer.js"></script>
+  <script defer src="ee-nota.js"></script>
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand"><img src="../build/icon.png" width="44" height="44" alt=""><div>Gladius<small>Manager</small></div></div>
+    <div class="brand"><img class="brand-mark" src="brand.png" alt=""><div>Gladius Manager</div></div>
     <nav aria-label="Разделы">
       <button data-view="arena" aria-current="page"><span aria-hidden="true">◈</span> Арена</button>
       <button data-view="bots"><span aria-hidden="true">⬡</span> Боты и аккаунты</button>
       <button data-view="history"><span aria-hidden="true">≡</span> История</button>
       <button data-view="matches"><span aria-hidden="true">▦</span> Матчи</button>
       <button data-view="stats"><span aria-hidden="true">▥</span> Статистика</button>
+      <button data-view="ee-nota"><span aria-hidden="true">⌁</span> EE_nota</button>
       <button data-view="about"><span aria-hidden="true">ⓘ</span> Информация</button>
       <button data-view="about" id="update-shortcut" hidden><span aria-hidden="true">↓</span> Есть обновление</button>
     </nav>
@@ -108,6 +111,104 @@
         <button type="submit">Загрузить рейтинг</button>
       </form>
       <div id="server-stats" class="metrics"><p>Выберите аккаунт и режим.</p></div>
+      <div class="ee-panel" id="elo-charts" hidden>
+        <h2>История Elo</h2>
+        <figure id="server-elo" hidden>
+          <figcaption>Elo за 30 дней</figcaption>
+          <canvas width="720" height="160" aria-label="График Elo за 30 дней"></canvas>
+          <details><summary>Значения по дням</summary><ul></ul></details>
+        </figure>
+        <figure id="match-elo">
+          <figcaption>Elo после каждого матча</figcaption>
+          <canvas width="720" height="160" aria-label="График Elo после матчей"></canvas>
+          <p>Пока нет подтверждённых изменений Elo для этого режима.</p>
+          <details hidden><summary>Изменения по матчам</summary><ul></ul></details>
+        </figure>
+      </div>
+    </section>
+
+    <section class="view" id="ee-nota" hidden>
+      <header class="page-head">
+        <div><h1 id="ee-heading">Сводка бойца</h1><p>EE_nota</p></div>
+        <div class="actions">
+          <button id="ee-open-folder">Открыть папку</button>
+          <button id="ee-project">Выбрать папку</button>
+        </div>
+      </header>
+      <p id="ee-status" role="status"></p>
+      <div id="ee-content" hidden>
+        <div class="ee-tabs" role="group" aria-label="Разделы EE_nota">
+          <button data-ee-section="overview" aria-pressed="true">Сводка</button>
+          <button data-ee-section="fights" aria-pressed="false">Бои</button>
+          <button data-ee-section="learning" aria-pressed="false">Обучение</button>
+          <button data-ee-section="queue" aria-pressed="false">Очередь</button>
+        </div>
+        <div class="toolbar ee-season-toolbar" id="ee-season-tools">
+          <label>Сезон<select id="ee-season"><option value="current">Новый сезон</option><option value="archive">До вайпа</option></select></label>
+          <button id="ee-refresh">Обновить</button>
+          <button data-ee-command="recover">Догрузить бои</button>
+        </div>
+        <div class="ee-panel" data-ee-panel="overview">
+          <div id="ee-metrics" class="ee-metrics"></div>
+          <figure id="ee-rating" hidden>
+            <figcaption id="ee-rating-caption">Elo за 30 дней</figcaption>
+            <canvas id="ee-chart" width="720" height="160" aria-label="График Elo"></canvas>
+            <details><summary>Значения по дням</summary><ul id="ee-rating-values"></ul></details>
+          </figure>
+          <h3>Результаты по оружию</h3>
+          <ul id="ee-weapons" class="ee-list"></ul>
+        </div>
+        <div class="ee-panel" data-ee-panel="fights" hidden>
+          <h2>Бои</h2>
+          <div class="toolbar">
+            <label>Соперник<input id="ee-opponent" type="search"></label>
+            <label>Оружие<select id="ee-weapon"><option value="">Любое</option><option value="Sword">Меч</option><option value="Spear">Копьё</option><option value="Bow">Лук</option></select></label>
+            <label>Режим<select id="ee-mode"><option value="">Все</option><option value="ranked">Рейтинг 1×1</option><option value="duel">Дуэль</option><option value="4ffa">4FFA</option></select></label>
+          </div>
+          <p id="ee-fight-count" role="status"></p>
+          <div id="ee-fights" class="ee-list"></div>
+          <button id="ee-more" hidden>Показать ещё</button>
+        </div>
+        <div class="ee-panel" data-ee-panel="fights" hidden>
+          <h2>Отчёты</h2>
+          <div class="toolbar">
+            <button data-ee-command="defeats">Последние поражения</button>
+            <button data-ee-command="equipment">По экипировке</button>
+            <button data-ee-command="opponents">Профили соперников</button>
+            <label>Действие перед ходом<select id="ee-after"><option value="">Любое</option><option value="move">Движение</option><option value="attack">Атака</option><option value="turn">Поворот</option><option value="wait">Ожидание</option></select></label>
+          </div>
+          <div id="ee-report" class="ee-list" aria-live="polite"></div>
+        </div>
+        <div class="ee-panel" data-ee-panel="learning" hidden>
+          <div class="toolbar">
+            <button data-ee-command="train">Обучить на сохранённых боях</button>
+            <button class="primary" data-ee-command="sync">Импортировать архив и обучить</button>
+          </div>
+          <div id="ee-training" class="ee-list"></div>
+        </div>
+        <div class="ee-panel" data-ee-panel="queue" hidden>
+          <form id="ee-launch">
+            <div class="toolbar">
+              <label>Режим<select id="ee-launch-mode"><option value="ranked">Рейтинг 1×1</option><option value="4ffa">4FFA</option><option value="duel">Дуэль</option></select></label>
+              <label id="ee-count-field">Бои<input id="ee-count" type="number" min="1" max="100" value="10" required></label>
+              <label id="ee-duel-field" hidden>UUID дуэли<input id="ee-duel-id" placeholder="Пусто для новой комнаты" spellcheck="false"></label>
+              <button type="submit" class="primary" id="ee-start">Запустить</button>
+              <button type="button" id="ee-stop" disabled>Остановить после боя</button>
+              <button type="button" data-ee-command="duels">Открытые дуэли</button>
+            </div>
+            <div class="toolbar ee-toggles">
+              <label><input id="ee-adaptive" type="checkbox"> Записывать прогноз модели</label>
+              <label id="ee-protect-field"><input id="ee-protect" type="checkbox" checked> Защита в концовке</label>
+            </div>
+          </form>
+          <div id="ee-duels" class="ee-list"></div>
+          <div id="ee-game" hidden>
+            <p id="ee-game-status" role="status"></p>
+            <button id="ee-copy-duel" hidden>Скопировать UUID дуэли</button>
+            <pre id="ee-log" tabindex="0" aria-label="Журнал игры"></pre>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section id="about" class="view" hidden>

@@ -22,6 +22,25 @@ test('the JavaScript bot example handshakes and returns correlated commands', as
   assert.equal(await bot.action({ self: 'B', state: { ...state, turnNumber: 2 } }), 'Move');
 });
 
+test('a process bot reports a structured error and can answer later turns', async t => {
+  const bot = new ProcessBot({
+    type: 'program', path: process.execPath,
+    args: ['-e', `
+      const { createInterface } = require('node:readline');
+      createInterface({ input: process.stdin }).on('line', line => {
+        const { id, type, self } = JSON.parse(line);
+        const reply = type === 'hello' ? { type: 'ready' } :
+          self === 'A' ? { type: 'error', message: 'Strategy unavailable' } : { action: 'Wait' };
+        console.log(JSON.stringify({ id, ...reply }));
+      });
+    `]
+  });
+  t.after(() => bot.close());
+  await bot.ready();
+  await assert.rejects(bot.action({ self: 'A' }), { message: 'Strategy unavailable' });
+  assert.equal(await bot.action({ self: 'B' }), 'Wait');
+});
+
 test('two accounts run in parallel, support 4FFA and persist only completed matches', { timeout: 7000 }, async t => {
   const saved = [];
   const played = [];
@@ -205,6 +224,7 @@ test('stopping a duel series finishes the current match without creating another
         return { id: duelId };
       }
       if (path === `duel/${duelId}/wait`) return { matchId };
+      if (path === `match/${matchId}`) return { startedAt: '2026-02-01T23:59:59Z' };
       if (path === `match/${matchId}/state`) return firstState;
       assert.fail(`Unexpected ${path}`);
     },
@@ -234,5 +254,6 @@ test('stopping a duel series finishes the current match without creating another
 
   assert.equal(manager.list()[0].completed, 1);
   assert.deepEqual(saved.map(({ id, winner }) => [id, winner]), [[matchId, 'Host']]);
+  assert.equal(saved[0].started, '2026-02-01T23:59:59Z');
   assert.equal(requests.filter(path => path === 'duel').length, 1);
 });

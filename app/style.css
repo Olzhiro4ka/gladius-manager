@@ -54,6 +54,14 @@ nav button span { display: inline-block; width: 20px; color: inherit; }
 nav button[aria-current] { color: var(--accent); background: #61dbbd1c; font-weight: 600; }
 .sidebar button:hover { background: #61dbbd14; }
 .site-link { margin-top: auto; font-size: .88rem; }
+.season-filter { margin: auto 6px 10px; }
+.season-filter + .site-link { margin-top: 0; }
+.stat-details { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.stat-details summary { cursor: pointer; font-weight: 650; }
+.stat-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.stat-table th, .stat-table td { border-bottom: 1px solid var(--line); padding: 7px; text-align: left; }
+.report-details { white-space: pre-wrap; overflow-wrap: anywhere; }
+.info form { margin-top: 12px; }
 main { width: min(100%, 1480px); padding: 22px 26px 24px; margin: 0 auto; min-width: 0; }
 .page-head { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 22px; }
 .page-head p { margin-top: 5px; }

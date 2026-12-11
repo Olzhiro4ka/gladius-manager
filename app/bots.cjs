@@ -67,7 +67,14 @@ class ProcessBot {
       }
       try {
         const response = JSON.parse(line);
-        if (response?.id === this.pending?.id) this.pending?.resolve(response);
+        const request = this.pending;
+        if (request && response?.id === request.id) {
+          if (response.type === 'error' && typeof response.message === 'string' && response.message) {
+            request.reject(new Error(response.message));
+          } else {
+            request.resolve(response);
+          }
+        }
       } catch {
         this.fail('Бот должен писать в stdout по одной строке JSON на ответ.');
         this.close();

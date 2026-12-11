@@ -6,14 +6,14 @@ const LATEST = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
 const CHECK_INTERVAL = 6 * 60 * 60 * 1000;
 
 class Updates {
-  constructor({ version, platform, arch, packaged, native, fetcher = fetch }, changed) {
+  constructor({ version, platform, arch, native, fetcher = fetch }, changed) {
     this.version = version;
     this.arch = arch;
     this.native = native;
     this.fetch = fetcher;
     this.changed = changed;
-    this.manual = packaged && platform === 'darwin' && ['arm64', 'x64'].includes(arch);
-    this.state = { stage: this.native || this.manual ? 'idle' : 'unavailable' };
+    const manual = platform === 'darwin' && ['arm64', 'x64'].includes(arch);
+    this.state = { stage: this.native || manual ? 'idle' : 'unavailable' };
     if (this.native) {
       this.native.autoDownload = true;
       this.native.autoInstallOnAppQuit = true;

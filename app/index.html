@@ -23,6 +23,7 @@
       <button data-view="about"><span aria-hidden="true">ⓘ</span> Информация</button>
       <button data-view="about" id="update-shortcut" hidden><span aria-hidden="true">↓</span> Есть обновление</button>
     </nav>
+    <label class="season-filter">Сезон<select id="season-filter"><option value="">Все сезоны</option></select></label>
     <button class="site-link" data-site="home">Сайт Knights Fight <span aria-hidden="true">↗</span></button>
   </aside>
 
@@ -82,10 +83,10 @@
     </section>
 
     <section id="history" class="view" hidden>
-      <header class="page-head"><div><h1>История</h1><p>Матчи, завершённые в Gladius Manager.</p></div></header>
+      <header class="page-head"><div><h1>История</h1><p>Матчи подключённых аккаунтов из Manager и архива Gladius.</p></div></header>
       <div class="toolbar">
         <label>Аккаунт<select id="history-account"></select></label>
-        <label>Режим<select id="history-mode"><option value="">Все режимы</option><option value="ranked">Рейтинг 1×1</option><option value="4ffa">4FFA</option><option value="duel">Дуэль</option></select></label>
+        <label>Режим<select id="history-mode"><option value="">Все режимы</option><option value="ranked">Рейтинг 1×1</option><option value="4ffa">4FFA</option><option value="duel">Дуэль</option><option value="1x1">1×1 из архива</option></select></label>
         <label class="grow">Поиск<input id="history-search" type="search" placeholder="Имя, бот или ID матча"></label>
       </div>
       <div id="history-list" class="records"></div><div id="history-pages" class="pager"></div>
@@ -98,13 +99,18 @@
         <button type="submit">Открыть по ID</button>
       </form>
       <div id="catalog" class="records"></div><div id="catalog-pages" class="pager"></div>
+      <div class="section-head lower"><h2>Архив Gladius</h2><span id="archive-match-count"></span></div>
+      <div id="archive-matches" class="records"></div><div id="archive-pages" class="pager"></div>
     </section>
 
     <section id="stats" class="view" hidden>
       <header class="page-head"><div><h1>Статистика</h1><p>Результаты запусков и рейтинг Knights Fight.</p></div></header>
-      <div class="section-head"><h2>Результаты приложения</h2><label>Аккаунт<select id="local-stats-account"></select></label></div>
+      <div class="section-head"><h2>Результаты аккаунтов</h2><label>Аккаунт<select id="local-stats-account"></select></label></div>
       <div id="local-stats" class="metrics"></div>
-      <div class="section-head lower"><h2>Рейтинг Knights Fight</h2></div>
+      <details class="stat-details"><summary>Результаты по дням</summary><div id="stats-days"></div></details>
+      <details class="stat-details"><summary>Результаты по соперникам</summary><div id="stats-opponents"></div></details>
+      <details class="stat-details"><summary>Результаты по комплектам</summary><div id="stats-loadouts"></div></details>
+      <div class="section-head lower"><h2>Текущий рейтинг Knights Fight</h2></div>
       <form id="stats-form" class="toolbar">
         <label>Аккаунт<select id="stats-account" required></select></label>
         <label>Лестница<select id="stats-ladder"><option value="ranked">Рейтинг 1×1</option><option value="4ffa">4FFA</option><option value="duels">Дуэли</option></select></label>
@@ -125,6 +131,14 @@
           <details hidden><summary>Изменения по матчам</summary><ul></ul></details>
         </figure>
       </div>
+      <div class="section-head lower"><h2>Сохранённые рейтинги</h2></div>
+      <div class="toolbar">
+        <label>Режим<select id="archive-ladder"><option value="ranked">Рейтинг 1×1</option><option value="4ffa">4FFA</option><option value="duels">Дуэли</option></select></label>
+        <label>Дата (UTC)<select id="archive-rating-day"></select></label>
+        <label class="grow">Игрок<input type="search" id="archive-rating-query"></label>
+      </div>
+      <div id="archive-rating"></div>
+      <details class="stat-details lower"><summary>Отчёты обучения Gladius</summary><div id="archive-reports"></div></details>
     </section>
 
     <section class="view" id="ee-nota" hidden>
@@ -217,6 +231,22 @@
         <article><h2>Как начать</h2><p>Зарегистрируйте аккаунт Knights Fight или войдите с существующим именем и секретом. На арене выберите аккаунт, бота и режим.</p><button data-account="login">Подключить аккаунт</button></article>
         <article><h2>Что можно запустить</h2><p>Один матч или серию из 2–100 игр. Для дуэли по приглашению введите её ID. Каждый параллельный запуск использует свой аккаунт Knights Fight.</p></article>
         <article><h2>Как подключить код</h2><p>Возьмите пример JavaScript или выберите исполняемый файл. Бот получает состояние матча через stdin и возвращает решение через stdout. Один ответ занимает одну строку JSON.</p><button id="about-example">Сохранить пример</button></article>
+        <article>
+          <h2>Сезоны</h2>
+          <p>Сезон начинается в 00:00 UTC и заканчивается с началом следующего.</p>
+          <form id="season-form">
+            <label>Сезон<select id="season-edit"></select></label>
+            <label>Название<input id="season-name" maxlength="80" required></label>
+            <label>Дата начала (UTC)<input id="season-start" type="date" required></label>
+            <button type="submit">Сохранить сезон</button>
+          </form>
+        </article>
+        <article>
+          <h2>Архив Gladius</h2>
+          <p>Импортируйте <code>arena.sqlite</code>, чтобы открыть сохранённые матчи, повторы и статистику.</p>
+          <p id="archive-summary" role="status"></p>
+          <button type="button" id="import-archive">Импортировать архив</button>
+        </article>
         <article>
           <h2>Обновления</h2>
           <p id="update-status" role="status"></p>

@@ -7,7 +7,7 @@ const { test } = require('node:test');
 const { gzipSync } = require('node:zlib');
 const { Archive } = require('../app/archive.cjs');
 const { archivedResult, history, pageOf, stats } = require('../app/library.cjs');
-const { saveSeason, seasonFor } = require('../app/seasons.cjs');
+const { saveSeason, seasonFor, timeOf } = require('../app/seasons.cjs');
 
 test('seasons use UTC midnight and keep undated and earlier records unassigned', () => {
   const first = saveSeason([], { name: 'First', start: '2026-11-28' });
@@ -16,6 +16,7 @@ test('seasons use UTC midnight and keep undated and earlier records unassigned',
   assert.equal(seasonFor(seasons, '2026-12-11T00:00:00Z'), seasons[1].id);
   assert.equal(seasonFor(seasons, '2026-11-27'), 'unassigned');
   assert.equal(seasonFor(seasons, null), 'unassigned');
+  assert.equal(timeOf('2026-12-11T00:00:00'), Date.parse('2026-12-11T00:00:00Z'));
   assert.throws(() => saveSeason(seasons, { name: 'Duplicate', start: '2026-12-11' }), /уже начинается/);
   assert.throws(() => saveSeason(seasons, { name: 'Invalid', start: '2026-02-31' }), /дату/);
 });

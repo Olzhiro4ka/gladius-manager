@@ -412,12 +412,16 @@ async function loadReports() {
   }));
 }
 
-function refreshStats() {
-  ratingRequest++;
-  displayedRating = null;
-  $('stats-form').hidden = Boolean(selectedSeason() && selectedSeason() !== data.activeSeason);
-  empty($('server-stats'), $('stats-form').hidden ? 'Для этого сезона доступен сохранённый рейтинг.' :
-    'Выберите аккаунт и режим.');
+function refreshStats(resetRating = false) {
+  const form = $('stats-form');
+  const hidden = Boolean(selectedSeason() && selectedSeason() !== data.activeSeason);
+  if (resetRating || form.hidden !== hidden) {
+    ratingRequest++;
+    displayedRating = null;
+    empty($('server-stats'), hidden ? 'Для этого сезона доступен сохранённый рейтинг.' :
+      'Выберите аккаунт и режим.');
+  }
+  form.hidden = hidden;
   localStats();
   loadArchiveRating();
   action(loadReports);
@@ -536,7 +540,7 @@ async function refresh() {
         renderArchiveMatches();
       }
       if (view === 'stats') {
-        if (initial || seasonsChanged || archiveChanged) refreshStats();
+        if (initial || seasonsChanged || archiveChanged) refreshStats(seasonsChanged);
         else {
           localStats();
           action(showEloCharts);
@@ -598,7 +602,12 @@ $('season-filter').addEventListener('change', () => {
     renderCatalog();
     renderArchiveMatches();
   }
-  if (view === 'stats') refreshStats();
+  if (view === 'stats') refreshStats(true);
+  else {
+    ratingRequest++;
+    displayedRating = null;
+    empty($('server-stats'), 'Выберите аккаунт и режим.');
+  }
 });
 $('season-edit').addEventListener('change', updateSeasonForm);
 $('season-form').addEventListener('submit', event => {

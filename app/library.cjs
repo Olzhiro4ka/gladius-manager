@@ -1,4 +1,4 @@
-const { dayOf, inSeason } = require('./seasons.cjs');
+const { dayOf, inSeason, timeOf } = require('./seasons.cjs');
 
 const PAGE_SIZE = 20;
 
@@ -24,7 +24,7 @@ function history(archive, data, { account, season, mode, query = '' } = {}) {
   return matches.filter(match => inSeason(seasons, season, dated(match)) &&
     (!mode || mode === match.mode) &&
     [match.id, match.account, match.bot, ...match.players].some(part => part?.toLowerCase().includes(wanted)))
-    .sort((a, b) => Date.parse(dated(b)) - Date.parse(dated(a)));
+    .sort((a, b) => timeOf(dated(b)) - timeOf(dated(a)));
 }
 
 function pageOf(matches, page, size = PAGE_SIZE) {

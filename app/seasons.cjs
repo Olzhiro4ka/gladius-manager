@@ -2,11 +2,15 @@ const { randomUUID } = require('node:crypto');
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-function dayOf(timestamp) {
-  if (typeof timestamp !== 'string' || !timestamp) return '';
+function timeOf(timestamp) {
+  if (typeof timestamp !== 'string' || !timestamp) return NaN;
   const utc = /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(timestamp) || DAY.test(timestamp)
     ? timestamp : `${timestamp}Z`;
-  const time = Date.parse(utc);
+  return Date.parse(utc);
+}
+
+function dayOf(timestamp) {
+  const time = timeOf(timestamp);
   return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : '';
 }
 
@@ -32,4 +36,4 @@ function saveSeason(seasons, { id, name, start }) {
     .sort((a, b) => a.start.localeCompare(b.start));
 }
 
-module.exports = { dayOf, seasonFor, inSeason, saveSeason };
+module.exports = { dayOf, timeOf, seasonFor, inSeason, saveSeason };

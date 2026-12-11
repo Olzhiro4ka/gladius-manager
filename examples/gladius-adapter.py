@@ -106,9 +106,10 @@ def main():
     root = parser.parse_args().gladius.expanduser().resolve()
     bot = None
     for line in sys.stdin:
-        message = json.loads(line)
-        reply = {"id": message["id"]}
+        reply = {"id": None}
         try:
+            message = json.loads(line)
+            reply["id"] = message["id"]
             if message["type"] == "hello" and message.get("version") == 1:
                 bot = GladiusBot(root)
                 reply["type"] = "ready"

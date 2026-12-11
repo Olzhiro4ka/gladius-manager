@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { gunzipSync } = require('node:zlib');
 const { UUID, fighters } = require('./knights.cjs');
 const { matchResult } = require('./matches.cjs');
+const { timeOf } = require('./seasons.cjs');
 
 const LEGACY_TABLES = {
   matches: 'id, started, p1, p2, winner, replay',
@@ -68,7 +69,7 @@ class Archive {
     this.matches = [
       ...list('matches', 'select id, started, p1, p2, winner from matches').map(row => matchFromRow(row, false)),
       ...list('matches_ffa', 'select id, started, fighters, winner from matches_ffa').map(row => matchFromRow(row, true))
-    ].filter(match => UUID.test(match.id)).sort((a, b) => Date.parse(b.started) - Date.parse(a.started));
+    ].filter(match => UUID.test(match.id)).sort((a, b) => timeOf(b.started) - timeOf(a.started));
     this.matchesById = new Map(this.matches.map(match => [match.id, match]));
     this.rankings = [
       ...list('leaderboard_history', "select 'ranked' as ladder, day from leaderboard_history"),

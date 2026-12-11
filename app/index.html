@@ -18,6 +18,7 @@
       <button data-view="matches"><span aria-hidden="true">▦</span> Матчи</button>
       <button data-view="stats"><span aria-hidden="true">▥</span> Статистика</button>
       <button data-view="about"><span aria-hidden="true">ⓘ</span> Информация</button>
+      <button data-view="about" id="update-shortcut" hidden><span aria-hidden="true">↓</span> Есть обновление</button>
     </nav>
     <button class="site-link" data-site="home">Сайт Knights Fight <span aria-hidden="true">↗</span></button>
   </aside>
@@ -112,6 +113,15 @@
         <article><h2>Как начать</h2><p>Зарегистрируйте аккаунт Knights Fight или войдите с существующим именем и секретом. На арене выберите аккаунт, бота и режим.</p><button data-account="login">Подключить аккаунт</button></article>
         <article><h2>Что можно запустить</h2><p>Один матч или серию из 2–100 игр. Для дуэли по приглашению введите её ID. Каждый параллельный запуск использует свой аккаунт Knights Fight.</p></article>
         <article><h2>Как подключить код</h2><p>Возьмите пример JavaScript или выберите исполняемый файл. Бот получает состояние матча через stdin и возвращает решение через stdout. Один ответ занимает одну строку JSON.</p><button id="about-example">Сохранить пример</button></article>
+        <article>
+          <h2>Обновления</h2>
+          <p id="update-status" role="status"></p>
+          <div class="actions">
+            <button id="update-check">Проверить обновления</button>
+            <button id="update-install" class="primary" hidden>Выйти и обновить</button>
+            <button id="update-open" class="primary" hidden>Открыть релиз ↗</button>
+          </div>
+        </article>
         <article><h2>Данные и лицензия</h2><p>Секреты и ключи защищены системным хранилищем. История запусков и загруженные повторы хранятся на этом компьютере. Лицензия MIT.</p><button data-site="help">Документация Knights Fight</button></article>
       </div>
     </section>

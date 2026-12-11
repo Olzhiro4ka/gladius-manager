@@ -45,8 +45,6 @@ jobs:
   packages:
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     needs: checks
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -78,14 +76,32 @@ jobs:
             dist/*.zip
             dist/*.exe
             dist/*.AppImage
+            dist/*.exe.blockmap
+            dist/latest.yml
+            dist/latest-linux.yml
           if-no-files-found: error
-      - name: Добавить сборку в релиз
-        if: github.event_name == 'release'
-        shell: bash
+
+  publish:
+    name: Upload release packages
+    if: github.event_name == 'release'
+    needs: packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gladius-manager-*
+          path: dist
+          merge-multiple: true
+      - name: Upload installers before update manifests
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          shopt -s nullglob
-          files=(dist/*.dmg dist/*.zip dist/*.exe dist/*.AppImage)
-          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          test "$RELEASE_TAG" = "v$(node -p 'require("./package.json").version')"
+          test -s dist/latest.yml
+          test -s dist/latest-linux.yml
+          gh release upload "$RELEASE_TAG" dist/*.dmg dist/*.zip dist/*.exe dist/*.AppImage dist/*.exe.blockmap --clobber
+          gh release upload "$RELEASE_TAG" dist/latest.yml dist/latest-linux.yml --clobber

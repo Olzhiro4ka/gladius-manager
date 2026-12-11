@@ -1,6 +1,6 @@
 {
   "name": "gladius-manager",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Управление ботами и матчами Knights Fight",
   "license": "MIT",
   "author": "Olzhiro4ka",
@@ -31,7 +31,9 @@
       {
         "from": "build",
         "to": "build",
-        "filter": ["icon.png"]
+        "filter": [
+          "icon.png"
+        ]
       }
     ],
     "publish": {
@@ -43,7 +45,10 @@
       {
         "from": "examples",
         "to": "examples",
-        "filter": ["bot.cjs", "gladius-adapter.py"]
+        "filter": [
+          "bot.cjs",
+          "gladius-adapter.py"
+        ]
       }
     ],
     "mac": {

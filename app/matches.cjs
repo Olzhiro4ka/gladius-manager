@@ -1,9 +1,15 @@
+const { randomUUID } = require('node:crypto');
 const { playerRating, matchElo } = require('./rating.cjs');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { createBot } = require('./bots.cjs');
 const { HttpError, UUID, fighters, matchPath, udp } = require('./knights.cjs');
 
 const MODES = ['ranked', '4ffa', 'duel'];
+const failureTitles = {
+  starting: 'Не удалось запустить бота',
+  queue: 'Не удалось подключиться к матчу',
+  playing: 'Ошибка во время матча'
+};
 
 function names(match) {
   return match.fighters?.map(fighter => fighter.name) ||
@@ -251,7 +257,7 @@ class MatchManager {
     }
     const job = {
       active: true, stop: new AbortController(),
-      view: { accountId: account.id, account: account.name, bot: bot.name, botId: bot.id,
+      view: { id: randomUUID(), accountId: account.id, account: account.name, bot: bot.name, botId: bot.id,
         mode, games, completed: 0, stage: 'starting', duelId: duelId || '', matchId: '', turn: 0 }
     };
     this.jobs.set(account.id, job);
@@ -326,10 +332,13 @@ class MatchManager {
           connection.close();
           if (!id && view.mode !== 'duel') {
             try {
-              await this.api.request('lobby', { token: session.token, timeout: 3500,
+              const left = await this.api.request('lobby', { token: session.token, timeout: 3500,
                 body: { isReady: false, ...(view.mode === '4ffa' ? { mode: view.mode } : {}) } });
+              if (left?.success === false) throw new Error('Knights Fight отклонил запрос.');
             } catch (error) {
-              if (waiting.aborted) report({ note: `Снятие с очереди не подтверждено. ${error.message}` });
+              if (view.stopping && !quit.aborted) {
+                report({ error: 'Сервер не подтвердил снятие с очереди', note: error.message });
+              }
             }
           }
         }
@@ -339,7 +348,7 @@ class MatchManager {
       if (quit.aborted || (waiting.aborted && view.stage !== 'playing')) {
         report({ stage: 'stopped' });
       } else {
-        report({ stage: 'error', note: error.message });
+        report({ stage: 'error', error: failureTitles[view.stage], note: error.message });
       }
     } finally {
       actor?.close();

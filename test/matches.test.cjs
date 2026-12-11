@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { test } = require('node:test');
 const { ProcessBot } = require('../app/bots.cjs');
+const { HttpError } = require('../app/knights.cjs');
 const { MatchManager, matchResult } = require('../app/matches.cjs');
 
 function fighter(name, id) {
@@ -109,6 +110,64 @@ test('stopping a queued 4FFA run cancels the lobby request', { timeout: 3000 }, 
   manager.stop('a');
   await stopped;
   assert.deepEqual(requests, [{ isReady: true, mode: '4ffa' }, { isReady: false, mode: '4ffa' }]);
+  assert.equal(manager.list()[0].error, undefined);
+});
+
+test('a refused duel invitation reports a connection error', { timeout: 3000 }, async t => {
+  const duelId = randomUUID();
+  const joinPath = `duel/${duelId}/join`;
+  const api = {
+    login: async () => ({ token: 'token' }),
+    async request(path) {
+      assert.equal(path, joinPath);
+      throw new HttpError(404, path);
+    }
+  };
+  const { promise: failed, resolve } = Promise.withResolvers();
+  const manager = new MatchManager(api, () => assert.fail('No match played'), () => {
+    const [job] = manager.list();
+    if (job.stage === 'error') resolve(job);
+  }, {
+    createBot: () => ({ close() {} }),
+    udp: () => ({ close() {} })
+  });
+  t.after(() => manager.shutdown());
+  manager.start({ id: 'a', name: 'A' }, { name: 'Bot' }, { mode: 'duel', games: 1, duelId });
+  const job = await failed;
+  assert.equal(job.error, 'Не удалось подключиться к матчу');
+  assert.match(job.note, /HTTP 404/);
+});
+
+test('stopping a series reports a refused lobby cancellation', { timeout: 3000 }, async t => {
+  const { promise: queued, resolve: joined } = Promise.withResolvers();
+  const { promise: stopped, resolve } = Promise.withResolvers();
+  const api = {
+    login: async () => ({ token: 'token' }),
+    async request(path, { body, signal }) {
+      if (path === 'lobby/status') return { players: [] };
+      if (body.isReady) {
+        joined();
+        await sleep(60000, null, { signal });
+      }
+      return { success: false };
+    },
+    async *events(_path, signal) { await sleep(60000, null, { signal }); }
+  };
+  const manager = new MatchManager(api, () => assert.fail('No match played'), () => {
+    const [job] = manager.list();
+    if (job.stage === 'stopped') resolve(job);
+  }, {
+    createBot: () => ({ close() {} }),
+    udp: () => ({ close() {} })
+  });
+  t.after(() => manager.shutdown());
+  manager.start({ id: 'a', name: 'A' }, { name: 'Bot' }, { mode: 'ranked', games: 3 });
+  await queued;
+  manager.stop('a');
+  const job = await stopped;
+  assert.equal(job.error, 'Сервер не подтвердил снятие с очереди');
+  assert.match(job.note, /отклонил запрос/);
+  assert.equal(job.completed, 0);
 });
 
 test('match results resolve winner slots, draws and 4FFA placements', () => {

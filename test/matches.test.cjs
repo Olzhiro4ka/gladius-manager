@@ -120,3 +120,59 @@ test('match results resolve winner slots, draws and 4FFA placements', () => {
     winner: 'Fighter2', winnerId: 'Noa', placements: [{ fighterId: 'Ada', place: 2 }]
   }, 'Ada'), { players: ['Ada', 'Lin', 'Noa'], winner: 'Noa', placement: 2, draw: false });
 });
+
+test('stopping a duel series finishes the current match without creating another', { timeout: 5000 }, async t => {
+  const duelId = randomUUID();
+  const matchId = randomUUID();
+  const firstState = {
+    fighter1: fighter('Host', 'Host'), fighter2: fighter('Guest', 'Guest'),
+    turnNumber: 0, status: 'InProgress'
+  };
+  const requests = [];
+  const saved = [];
+  let finishMatch;
+  const finish = new Promise(resolve => { finishMatch = resolve; });
+  let showMatch;
+  const playing = new Promise(resolve => { showMatch = resolve; });
+  let stopSeries;
+  const stopped = new Promise(resolve => { stopSeries = resolve; });
+  const api = {
+    login: async () => ({ token: 'host-token' }),
+    async request(path, { token }) {
+      requests.push(path);
+      if (path === 'duel') {
+        assert.equal(token, 'host-token');
+        return { id: duelId };
+      }
+      if (path === `duel/${duelId}/wait`) return { matchId };
+      if (path === `match/${matchId}/state`) return firstState;
+      assert.fail(`Unexpected ${path}`);
+    },
+    async *events(_path, signal) {
+      yield { state: firstState };
+      await Promise.race([finish, sleep(60000, null, { signal, ref: false })]);
+      yield { state: { ...firstState, status: 'Finished', winner: 'Fighter1' } };
+    }
+  };
+  const manager = new MatchManager(api, match => saved.push(match), () => {
+    const [job] = manager.list();
+    if (job.stage === 'playing') showMatch();
+    if (job.stage === 'stopped') stopSeries();
+  }, {
+    createBot: () => ({ action: () => 'Wait', close() {} }),
+    udp: () => ({ close() {} })
+  });
+  t.after(() => manager.shutdown());
+  manager.start({ id: 'host', name: 'Host' }, { name: 'Bot' }, { mode: 'duel', games: 3 });
+
+  await playing;
+  assert.equal(manager.list()[0].duelId, duelId);
+  manager.stop('host');
+  assert.equal(manager.list()[0].stage, 'playing');
+  finishMatch();
+  await stopped;
+
+  assert.equal(manager.list()[0].completed, 1);
+  assert.deepEqual(saved.map(({ id, winner }) => [id, winner]), [[matchId, 'Host']]);
+  assert.equal(requests.filter(path => path === 'duel').length, 1);
+});

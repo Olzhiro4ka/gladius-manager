@@ -12,8 +12,16 @@ permissions:
   contents: read
 
 jobs:
-  checks:
-    runs-on: ubuntu-latest
+  tests:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15, windows-2022]
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,12 +29,18 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm test
-      - name: Проверить синтаксис
-        run: |
-          for file in app/*.cjs app/*.js examples/*.cjs; do
-            node --check "$file" || exit 1
-          done
+      - run: npm run check
+
+  checks:
+    name: Required checks
+    if: always()
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all test jobs to pass
+        env:
+          TEST_RESULT: ${{ needs.tests.result }}
+        run: test "$TEST_RESULT" = success
 
   packages:
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'

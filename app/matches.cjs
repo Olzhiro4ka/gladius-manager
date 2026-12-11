@@ -150,6 +150,7 @@ async function play(api, id, job, actor, connection, quit, report) {
   let sent = 0;
   let executed = false;
   let botError;
+  let loadouts;
   let finish;
   let fail;
   const result = new Promise((resolve, reject) => {
@@ -162,13 +163,14 @@ async function play(api, id, job, actor, connection, quit, report) {
 
   function frame(state, events = []) {
     if (signal.aborted || !state) return;
+    loadouts ||= fighters(state).map(({ name, mainWeapon, offhandItem }) => ({ name, mainWeapon, offhandItem }));
     if (events.some(event => event.eventType === 'ActionPopped' &&
         sameName(event.subjectId, job.account) && /\b(Move|TurnLeft|TurnRight|HitMain|HitOffhand|HitOff)$/.test(event.description))) {
       executed = true;
     }
     if (state.status === 'Finished') {
       report({ frame: { state, events } });
-      finish({ state, sent, executed, botError });
+      finish({ state, sent, executed, botError, loadouts });
       controller.abort();
       return;
     }
@@ -304,10 +306,15 @@ class MatchManager {
             await publicMatch(this.api, account.name, session.token, view.mode, previous, waiting);
           previous = id;
           report({ stage: 'playing', matchId: id, turn: 0 });
+          const metadata = this.api.request(matchPath(id, '', view.mode), {
+            signal: quit, timeout: 3500
+          }).catch(() => null);
           const outcome = await play(this.api, id, view, actor, connection, quit, report);
-          const { state, sent, executed, botError } = outcome;
+          const ended = new Date().toISOString();
+          const started = (await metadata)?.startedAt;
+          const { state, sent, executed, botError, loadouts } = outcome;
           const match = { id, accountId: account.id, account: account.name, bot: bot.name,
-            mode: view.mode, ...matchResult(state, account.name), ended: new Date().toISOString() };
+            mode: view.mode, started, loadouts, ...matchResult(state, account.name), ended };
           this.save(match);
           const elo = await matchElo(this.api, account.name, view.mode, id, before, quit).catch(() => null);
           if (elo) this.save({ ...match, elo });

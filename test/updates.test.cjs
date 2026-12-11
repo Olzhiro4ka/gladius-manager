@@ -3,10 +3,10 @@ const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
 const { Updates } = require('../app/updates.cjs');
 
-const MAC = { version: '0.1.1', platform: 'darwin', arch: 'arm64', packaged: true };
+const MAC = { version: '0.1.1', platform: 'darwin', arch: 'arm64' };
 const dmg = { name: 'gladius-manager-0.1.2-mac-arm64.dmg', state: 'uploaded', size: 10 };
 
-test('Mac reports a newer stable release with an installer for its architecture', async () => {
+test('Mac checks releases without a native updater and links to the matching installer', async () => {
   const stages = [];
   const updates = new Updates({
     ...MAC,
@@ -21,6 +21,17 @@ test('Mac reports a newer stable release with an installer for its architecture'
   assert.deepEqual(stages, ['checking', 'available']);
   assert.equal(updates.state.version, '0.1.2');
   assert.equal(updates.releaseUrl(), 'https://github.com/Olzhiro4ka/gladius-manager/releases/tag/v0.1.2');
+});
+
+test('Windows and Linux without a native updater cannot check for updates', async () => {
+  for (const platform of ['win32', 'linux']) {
+    const updates = new Updates({
+      ...MAC, platform, fetcher: () => assert.fail('Unexpected release request')
+    }, () => {});
+
+    await updates.check();
+    assert.equal(updates.state.stage, 'unavailable');
+  }
 });
 
 test('Mac waits for the matching installer and ignores older versions and prereleases', async () => {

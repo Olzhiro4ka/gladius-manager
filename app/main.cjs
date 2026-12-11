@@ -9,6 +9,9 @@ const { Storage } = require('./storage.cjs');
 const { playerRating } = require('./rating.cjs');
 const eeNota = require('./ee-nota.cjs');
 const { Updates } = require('./updates.cjs');
+const { Archive } = require('./archive.cjs');
+const { archivedResult, history, pageOf, stats } = require('./library.cjs');
+const { dayOf, inSeason, saveSeason, seasonFor } = require('./seasons.cjs');
 
 const EXAMPLE_FILE = path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..'),
   'examples', 'bot.cjs');
@@ -20,6 +23,9 @@ require('node:net').setDefaultAutoSelectFamily(false);
 require('node:dns').setDefaultResultOrder('ipv4first');
 const api = new Knights();
 let storage;
+let archive;
+let archiveRevision = 0;
+let historyRevision = 0;
 let matches;
 let updates;
 let window;
@@ -28,12 +34,14 @@ let shuttingDown = false;
 let accountWriting = false;
 
 function model() {
-  const { accounts, bots } = storage.data;
+  const { accounts, bots, preferredBotId, seasons = [] } = storage.data;
   const root = eeProject();
   const projectBot = root && process.platform !== 'win32' ?
     [{ id: EE_BOT_ID, name: 'EE_nota', type: 'ee-nota', path: path.join(root, 'kf_first_move.py') }] : [];
   return { accounts: accounts.map(({ id, name, pending }) => ({ id, name, pending })),
-    bots: [...projectBot, DEFAULT_BOT, ...bots], jobs: matches.list(), history: storage.data.history,
+    bots: [...projectBot, DEFAULT_BOT, ...bots], preferredBotId, jobs: matches.list(),
+    seasons, activeSeason: seasonFor(seasons, new Date().toISOString()),
+    historyRevision, archive: archive.summary(), archiveRevision,
     version: app.getVersion(), update: updates.state };
 }
 
@@ -130,6 +138,7 @@ function installHandlers() {
           before: rating.before, after: rating.after, delta: rating.delta
         } } : {})
       });
+      historyRevision++;
       storage.replay(record.match_id, record.frames);
       changed();
     });
@@ -156,6 +165,43 @@ function installHandlers() {
   });
 
   handle('model', model);
+  handle('bot-prefer', id => {
+    if (id !== EE_BOT_ID || !eeProject() || process.platform === 'win32') botById(id);
+    storage.update({ preferredBotId: id });
+  });
+  handle('season-save', season => {
+    storage.update({ seasons: saveSeason(storage.data.seasons || [], season) });
+    changed();
+  });
+  handle('archive-import', async () => {
+    const picked = await dialog.showOpenDialog(window, {
+      title: 'Выбрать архив Gladius', properties: ['openFile'],
+      filters: [{ name: 'База Gladius', extensions: ['sqlite', 'db'] }]
+    });
+    if (picked.canceled) return null;
+    const summary = await archive.import(picked.filePaths[0]);
+    archiveRevision++;
+    changed();
+    return summary;
+  });
+  handle('history-page', filters => historyPage(filters, filters.page));
+  handle('history-recent', filters => historyPage(filters, 0, 5).matches);
+  handle('archive-page', ({ season, query = '', page }) => {
+    const wanted = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    const filtered = archive.matches.filter(match =>
+      inSeason(storage.data.seasons || [], season, match.started) &&
+      [match.id, ...match.players].some(part => part.toLowerCase().includes(wanted)));
+    return pageOf(filtered, page);
+  });
+  handle('history-stats', filters => stats(archive, storage.data, filters));
+  handle('history-elo', filters => history(archive, storage.data, filters)
+    .filter(match => match.elo).slice(0, 100).reverse());
+  handle('archive-rankings', ({ season, ladder }) => archive.rankings
+    .filter(row => row.ladder === ladder && inSeason(storage.data.seasons || [], season, row.day))
+    .map(row => row.day));
+  handle('archive-rating', ({ ladder, day }) => archive.ranking(ladder, day));
+  handle('archive-reports', ({ season }) => archive.reports
+    .filter(report => inSeason(storage.data.seasons || [], season, report.created)));
   handle('update-check', () => { void updates.check(); });
   handle('update-open', () => shell.openExternal(updates.releaseUrl()));
   handle('update-install', () => {
@@ -277,7 +323,7 @@ function installHandlers() {
   handle('stop', id => matches.stop(id));
   handle('catalog', async () => {
     const data = await api.request('match?roster=1');
-    return data.filter(item => UUID.test(item.id)).map(summary);
+    return data.filter(item => UUID.test(item.id)).map(item => ({ ...summary(item), day: dayOf(item.startedAt) }));
   });
   handle('replay', async ({ id, mode }) => {
     if (!UUID.test(id)) throw new Error('Введите ID матча в формате UUID.');
@@ -288,6 +334,8 @@ function installHandlers() {
     } catch (error) {
       console.warn('Replay cache read failed:', error.code || error.name);
     }
+    const imported = archive.replay(id, mode);
+    if (imported?.length) return imported;
     const options = MODES.includes(mode) ? [mode] : ['4ffa', 'ranked'];
     let lastError;
     for (const candidate of options) {
@@ -314,12 +362,23 @@ function installHandlers() {
     if (!['ranked', 'duels', '4ffa'].includes(ladder)) throw new Error('Выберите режим.');
     const match = await playerRating(api, name, ladder);
     if (!match) return null;
-    const history = ladder === 'ranked' && Number.isSafeInteger(match.id) ?
+    const ratingHistory = ladder === 'ranked' && Number.isSafeInteger(match.id) ?
       await api.request(`challenger/${match.id}/rating?Days=30`).catch(() => null) : null;
     return { rank: match.rank, score: match.score, rating: match.rating, wins: match.wins,
       losses: match.losses, draws: match.draws, games: match.games, winRate: match.winRate,
-      change7Days: match.change7Days, days: history?.days };
+      change7Days: match.change7Days, days: ratingHistory?.days };
   });
+}
+
+function historyPage(filters, page, size) {
+  const result = pageOf(history(archive, storage.data, filters), page, size);
+  const resolved = result.matches.map(match => {
+    if (!match.imported) return match;
+    const outcome = archivedResult(archive, match);
+    return { ...match, winner: outcome.winner || match.winner, draw: outcome.draw || match.draw,
+      placement: outcome.placement };
+  });
+  return { ...result, matches: resolved };
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -331,12 +390,16 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.whenReady().then(() => {
     storage = new Storage(app.getPath('userData'), safeStorage);
-    matches = new MatchManager(api, match => storage.appendMatch(match), changed);
+    archive = new Archive(app.getPath('userData'));
+    matches = new MatchManager(api, match => {
+      storage.appendMatch(match);
+      historyRevision++;
+    }, changed);
     const canInstall = app.isPackaged &&
       (process.platform === 'win32' || (process.platform === 'linux' && process.env.APPIMAGE));
     const native = canInstall ? require('electron-updater').autoUpdater : undefined;
     updates = new Updates({ version: app.getVersion(), platform: process.platform,
-      arch: process.arch, packaged: app.isPackaged, native }, changed);
+      arch: process.arch, native }, changed);
     installHandlers();
     if (app.dock) app.dock.setIcon(PROJECT_ICON);
     createWindow();

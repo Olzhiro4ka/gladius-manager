@@ -5,3 +5,14 @@ dist/
 *.key
 *registration*.json
 .env*
+.arena/
+local-bots/
+manager.json
+gladius-archive.sqlite*
+replays/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm

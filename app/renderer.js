@@ -1,17 +1,24 @@
 const $ = id => document.getElementById(id);
 const api = window.manager;
-const modes = { ranked: 'Рейтинг 1×1', '4ffa': '4FFA', duel: 'Дуэль' };
+const modes = { ranked: 'Рейтинг 1×1', '4ffa': '4FFA', duel: 'Дуэль', '1x1': '1×1' };
 const stages = { starting: 'Подготовка', queue: 'Ожидание соперников', playing: 'В матче',
   done: 'Завершено', stopped: 'Остановлено', error: 'Ошибка' };
 const fighterColors = ['#eab66c', '#75c6ed', '#a8d7a1', '#e4a6cd'];
 const date = new Intl.DateTimeFormat('ru', { dateStyle: 'medium', timeStyle: 'short' });
 const PAGE_SIZE = 20;
-let data = { accounts: [], bots: [], history: [], jobs: [] };
+let data = { accounts: [], bots: [], seasons: [], jobs: [] };
 let view = 'arena';
 let catalog = null;
 let loadingCatalog = false;
 let catalogPage = 0;
 let historyPage = 0;
+let archivePage = 0;
+let historyRequest = 0;
+let recentRequest = 0;
+let archiveRequest = 0;
+let localStatsRequest = 0;
+let ratingsRequest = 0;
+let ratingRows = null;
 let noticeTimer;
 let refreshPending = false;
 let refreshAgain = false;
@@ -101,6 +108,16 @@ function formattedDate(value) {
   return Number.isFinite(Date.parse(value)) ? date.format(new Date(value)) : '';
 }
 
+function selectedSeason() {
+  return $('season-filter').value;
+}
+
+function visibleInSeason(day) {
+  const selected = selectedSeason();
+  if (!selected) return true;
+  return (data.seasons.findLast(season => day >= season.start)?.id || 'unassigned') === selected;
+}
+
 function result(match) {
   if (match.winner) return match.winner.toLowerCase() === match.account.toLowerCase() ? 'Победа' : 'Поражение';
   return match.draw ? 'Ничья' : 'Результат не опубликован';
@@ -112,8 +129,9 @@ function signed(number) {
 
 function historyRow(match) {
   return record(match.players.length ? match.players.join(' / ') : match.id,
-    [result(match), match.placement && `место ${match.placement}`, modes[match.mode], match.bot,
-      match.elo && `Elo ${match.elo.before} → ${match.elo.after} (${signed(match.elo.delta)})`, formattedDate(match.ended)].filter(Boolean).join(' • '),
+    [result(match), match.placement && `место ${match.placement}`, modes[match.mode],
+      match.imported ? 'Архив Gladius' : match.bot,
+      match.elo && `Elo ${match.elo.before} → ${match.elo.after} (${signed(match.elo.delta)})`, formattedDate(match.started || match.ended)].filter(Boolean).join(' • '),
     [button('Повтор', () => openReplay(match.id, match.mode))]);
 }
 
@@ -130,29 +148,68 @@ function paginate(id, total, page, change) {
   wrap.replaceChildren(back, node('span', `${page + 1} / ${count}`), next);
 }
 
-function renderHistory() {
-  const account = $('history-account').value;
-  const mode = $('history-mode').value;
-  const query = $('history-search').value.trim().toLowerCase();
-  const matches = data.history.filter(match => (!account || match.accountId === account) &&
-    (!mode || match.mode === mode) &&
-    [match.id, match.account, match.bot, ...match.players].some(part => part.toLowerCase().includes(query)));
-  historyPage = Math.min(historyPage, Math.max(Math.ceil(matches.length / PAGE_SIZE) - 1, 0));
+async function renderHistory() {
+  const request = ++historyRequest;
   const list = $('history-list');
-  if (matches.length) list.replaceChildren(...matches.slice(historyPage * PAGE_SIZE,
-    (historyPage + 1) * PAGE_SIZE).map(historyRow));
-  else empty(list, 'Подходящих матчей пока нет.');
-  paginate('history-pages', matches.length, historyPage, delta => {
-    historyPage += delta;
-    renderHistory();
-  });
+  try {
+    const { matches, page, total } = await api['history-page']({
+      season: selectedSeason(), page: historyPage, account: $('history-account').value,
+      mode: $('history-mode').value, query: $('history-search').value
+    });
+    if (request !== historyRequest) return;
+    historyPage = page;
+    if (matches.length) list.replaceChildren(...matches.map(historyRow));
+    else empty(list, 'Подходящих матчей пока нет.');
+    paginate('history-pages', total, page, delta => {
+      historyPage = page + delta;
+      renderHistory();
+    });
+  } catch (error) {
+    if (request === historyRequest) empty(list, error.message);
+  }
+}
+
+async function renderRecent() {
+  const request = ++recentRequest;
+  const recent = $('recent');
+  try {
+    const matches = await api['history-recent']({ season: selectedSeason() });
+    if (request !== recentRequest) return;
+    if (matches.length) recent.replaceChildren(...matches.map(historyRow));
+    else empty(recent, 'Завершённые игры будут доступны здесь.');
+  } catch (error) {
+    if (request === recentRequest) empty(recent, error.message);
+  }
+}
+
+async function renderArchiveMatches() {
+  const request = ++archiveRequest;
+  const list = $('archive-matches');
+  try {
+    const { matches, page, total } = await api['archive-page']({
+      season: selectedSeason(), page: archivePage, query: $('match-query').value
+    });
+    if (request !== archiveRequest) return;
+    archivePage = page;
+    $('archive-match-count').textContent = total.toLocaleString('ru');
+    if (matches.length) list.replaceChildren(...matches.map(match => record(match.players.join(' / '),
+      [modes[match.mode], formattedDate(match.started), match.winner && `Победитель: ${match.winner}`]
+        .filter(Boolean).join(' • '), [button('Повтор', () => openReplay(match.id, match.mode))])));
+    else empty(list, 'Подходящих матчей в архиве нет.');
+    paginate('archive-pages', total, page, delta => {
+      archivePage = page + delta;
+      renderArchiveMatches();
+    });
+  } catch (error) {
+    if (request === archiveRequest) empty(list, error.message);
+  }
 }
 
 function renderCatalog() {
   const wrap = $('catalog');
   if (!catalog) return;
   const query = $('match-query').value.trim().toLowerCase();
-  const filtered = catalog.filter(match => [match.id, ...match.players]
+  const filtered = catalog.filter(match => visibleInSeason(match.day) && [match.id, ...match.players]
     .some(part => part.toLowerCase().includes(query)));
   catalogPage = Math.min(catalogPage, Math.max(Math.ceil(filtered.length / PAGE_SIZE) - 1, 0));
   if (!filtered.length) empty(wrap, 'Совпадений нет. Повтор также можно открыть по ID.');
@@ -260,25 +317,146 @@ function renderMetrics(id, entries) {
   }));
 }
 
-function localStats() {
-  const account = $('local-stats-account').value;
-  const games = data.history.filter(match => !account || match.accountId === account);
-  const results = games.map(result);
-  const wins = results.filter(value => value === 'Победа').length;
-  const losses = results.filter(value => value === 'Поражение').length;
-  const draws = results.filter(value => value === 'Ничья').length;
-  const known = wins + losses + draws;
-  renderMetrics('local-stats', [
-    ['Матчи', games.length], ['Победы', wins], ['Поражения', losses], ['Ничьи', draws],
-    ['Доля побед', known ? `${Math.round(wins * 100 / known)}%` : null]
-  ]);
+function statTable(id, headers, rows) {
+  const container = $(id);
+  if (!rows.length) return empty(container, 'Нет данных за выбранный период.');
+  const table = node('table', null, 'stat-table');
+  const head = table.createTHead().insertRow();
+  for (const header of headers) {
+    const cell = node('th', header);
+    cell.scope = 'col';
+    head.append(cell);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const item = body.insertRow();
+    for (const value of row) item.insertCell().textContent = value ?? '—';
+  }
+  container.replaceChildren(table);
 }
 
-function syncLaunchBots(preferProject = false) {
+async function localStats() {
+  const request = ++localStatsRequest;
+  empty($('local-stats'), 'Загрузка статистики…');
+  for (const id of ['stats-days', 'stats-opponents', 'stats-loadouts']) $(id).replaceChildren();
+  try {
+    const { total, wins, losses, draws, unknown, days, opponents, matchups } = await api['history-stats']({
+      season: selectedSeason(), account: $('local-stats-account').value
+    });
+    if (request !== localStatsRequest) return;
+    const known = wins + losses + draws;
+    const entries = [['Матчи', total], ['Победы', wins], ['Поражения', losses], ['Ничьи', draws],
+      ['Доля побед', known ? `${Math.round(wins * 100 / known)}%` : null]];
+    if (unknown) entries.push(['Без результата', unknown]);
+    renderMetrics('local-stats', entries);
+    const headers = ['Победы', 'Поражения', 'Ничьи', 'Без результата'];
+    const counts = ({ name, wins, losses, draws, unknown }) => [name, wins, losses, draws, unknown];
+    statTable('stats-days', ['Дата (UTC)', ...headers, 'Доля побед с начала периода'],
+      days.map(row => [...counts(row), row.winRate == null ? null : `${row.winRate}%`]));
+    statTable('stats-opponents', ['Соперник', ...headers], opponents.map(counts));
+    statTable('stats-loadouts', ['Свой комплект / комплект соперника', ...headers], matchups.map(counts));
+  } catch (error) {
+    if (request === localStatsRequest) empty($('local-stats'), error.message);
+  }
+}
+
+function renderRatingRows() {
+  if (!ratingRows) return;
+  const query = $('archive-rating-query').value.trim().toLowerCase();
+  statTable('archive-rating', ['Место', 'Игрок', 'Очки', 'Победы', 'Поражения', 'Ничьи'],
+    ratingRows.filter(row => row.name.toLowerCase().includes(query))
+      .map(row => [row.rank, row.name, row.score, row.wins, row.losses, row.draws]));
+}
+
+async function loadArchiveRating(reloadDays = true) {
+  const picker = $('archive-rating-day');
+  if (!reloadDays && picker.disabled) return;
+  const request = ++ratingsRequest;
+  const ladder = $('archive-ladder').value;
+  ratingRows = null;
+  empty($('archive-rating'), 'Загрузка сохранённых рейтингов…');
+  try {
+    if (reloadDays) {
+      picker.disabled = true;
+      const days = await api['archive-rankings']({ ladder, season: selectedSeason() });
+      if (request !== ratingsRequest) return;
+      const current = picker.value;
+      picker.replaceChildren(...days.map(day => new Option(day, day)));
+      if (days.includes(current)) picker.value = current;
+      picker.disabled = !days.length;
+    }
+    const rows = picker.value ? await api['archive-rating']({ ladder, day: picker.value }) : [];
+    if (request !== ratingsRequest) return;
+    ratingRows = rows;
+    renderRatingRows();
+  } catch (error) {
+    if (request === ratingsRequest) {
+      if (reloadDays) picker.replaceChildren();
+      empty($('archive-rating'), error.message);
+    }
+  }
+}
+
+async function loadReports() {
+  const season = selectedSeason();
+  const reports = await api['archive-reports']({ season });
+  if (season !== selectedSeason()) return;
+  const container = $('archive-reports');
+  if (!reports.length) return empty(container, 'Нет отчётов за выбранный период.');
+  const labels = { forecast: 'Прогноз', tactics: 'Тактика', search: 'Поиск' };
+  container.replaceChildren(...reports.map(report => {
+    const item = node('details', null, 'stat-details');
+    item.append(node('summary', [labels[report.type], `№${report.id}`, formattedDate(report.created)]
+      .filter(Boolean).join(' · ')), node('pre', JSON.stringify(report.details, null, 2), 'report-details'));
+    return item;
+  }));
+}
+
+function refreshStats(resetRating = false) {
+  const form = $('stats-form');
+  const hidden = Boolean(selectedSeason() && selectedSeason() !== data.activeSeason);
+  if (resetRating || form.hidden !== hidden) {
+    ratingRequest++;
+    displayedRating = null;
+    empty($('server-stats'), hidden ? 'Для этого сезона доступен сохранённый рейтинг.' :
+      'Выберите аккаунт и режим.');
+  }
+  form.hidden = hidden;
+  localStats();
+  loadArchiveRating();
+  action(loadReports);
+  action(showEloCharts);
+}
+
+function updateSeasonForm() {
+  const season = data.seasons.find(item => item.id === $('season-edit').value);
+  $('season-name').value = season?.name || '';
+  $('season-start').value = season?.start || '';
+}
+
+function renderSeasons(preferActive) {
+  const selected = selectedSeason();
+  const filter = $('season-filter');
+  const editor = $('season-edit');
+  const edited = editor.value;
+  const seasons = data.seasons;
+  filter.replaceChildren(new Option('Все сезоны', ''),
+    ...seasons.map(season => new Option(season.name, season.id)),
+    new Option('Без сезона', 'unassigned'));
+  filter.value = preferActive ?
+    (data.activeSeason === 'unassigned' ? '' : data.activeSeason) : selected;
+  editor.replaceChildren(new Option('Добавить сезон', ''),
+    ...seasons.map(season => new Option(season.name, season.id)));
+  if (seasons.some(season => season.id === edited)) editor.value = edited;
+  updateSeasonForm();
+}
+
+function syncLaunchBots(preferProject = false, preferredId) {
   const account = data.accounts.find(item => item.id === $('launch-account').value);
   const bots = data.bots.filter(bot => bot.type !== 'ee-nota' || account?.name === 'EE_nota');
   optionList('launch-bot', bots);
-  if (preferProject && bots[0]?.type === 'ee-nota') $('launch-bot').value = bots[0].id;
+  if (bots.some(bot => bot.id === preferredId)) $('launch-bot').value = preferredId;
+  else if (preferProject && bots[0]?.type === 'ee-nota') $('launch-bot').value = bots[0].id;
 }
 
 function syncLaunch() {
@@ -297,7 +475,7 @@ function renderUpdate(update) {
   const message = {
     idle: 'Можно проверить, вышла ли новая версия.',
     checking: 'Проверяем GitHub…',
-    current: 'Установлена последняя версия.',
+    current: 'На GitHub нет релиза новее текущей версии.',
     downloading: `Скачиваем версию ${version}${progress == null ? '…' : ` · ${progress}%`}`,
     ready: `Версия ${version} скачана и установится после выхода из приложения.`,
     available: `Версия ${version} вышла. Скачайте DMG с GitHub и замените приложение.`,
@@ -322,20 +500,31 @@ async function refresh() {
     const next = await api.model();
     const settingsChanged = JSON.stringify([data.accounts, data.bots]) !==
       JSON.stringify([next.accounts, next.bots]);
-    const historyChanged = JSON.stringify(data.history) !== JSON.stringify(next.history);
+    const initial = !$('version').textContent;
+    const seasonsChanged = JSON.stringify(data.seasons) !== JSON.stringify(next.seasons);
+    const preferActive = initial || (!data.seasons.length && seasonsChanged && !selectedSeason());
+    const archiveChanged = data.archiveRevision !== next.archiveRevision;
+    const historyChanged = data.historyRevision !== next.historyRevision;
     const previousFailures = new Set(data.jobs.filter(job => job.error).map(job => job.id));
     for (const job of next.jobs) {
       if (job.error && !previousFailures.has(job.id)) notifyError(job.error, `${job.account} · ${job.note}`);
     }
     data = next;
     renderUpdate(data.update);
-    if (settingsChanged || !$('version').textContent) {
+    if (initial || seasonsChanged) renderSeasons(preferActive);
+    if (archiveChanged) {
+      const { matches, rankings, reports } = data.archive;
+      $('archive-summary').textContent = matches ?
+        `Матчи: ${matches.toLocaleString('ru')} · Снимки рейтингов: ${rankings} · Отчёты: ${reports}` :
+        'Архив пока не подключён.';
+    }
+    if (settingsChanged || initial) {
       const accounts = data.accounts.filter(account => !account.pending);
       $('arena-accounts').textContent = `Аккаунты · ${accounts.length}`;
       $('onboarding').hidden = accounts.length > 0;
       $('launch-form').hidden = accounts.length === 0;
       optionList('launch-account', accounts);
-      syncLaunchBots();
+      syncLaunchBots(false, initial ? data.preferredBotId : undefined);
       syncLaunch();
       optionList('stats-account', accounts);
       optionList('history-account', data.accounts, 'Все аккаунты');
@@ -343,17 +532,22 @@ async function refresh() {
       renderProfiles();
       $('version').textContent = data.version;
     }
-    if (historyChanged || !$('recent').childElementCount) {
-      const recent = $('recent');
-      if (data.history.length) recent.replaceChildren(...data.history.slice(0, 5).map(historyRow));
-      else empty(recent, 'Завершённые игры будут доступны здесь.');
+    if (initial || seasonsChanged || archiveChanged || historyChanged || settingsChanged) {
+      renderRecent();
+      if (view === 'history') renderHistory();
+      if (view === 'matches') {
+        renderCatalog();
+        renderArchiveMatches();
+      }
+      if (view === 'stats') {
+        if (initial || seasonsChanged || archiveChanged) refreshStats(seasonsChanged);
+        else {
+          localStats();
+          action(showEloCharts);
+        }
+      }
     }
     if (view === 'arena') renderJobs();
-    if (view === 'history' && (settingsChanged || historyChanged)) renderHistory();
-    if (view === 'stats' && (settingsChanged || historyChanged)) {
-      localStats();
-      showEloCharts();
-    }
     if (liveAccount) renderLive();
   } catch (error) {
     notify(error.message);
@@ -376,13 +570,13 @@ function navigate(target) {
   window.scrollTo(0, 0);
   if (target === 'arena') renderJobs();
   if (target === 'history') renderHistory();
-  if (target === 'matches' && !catalog) loadCatalog();
-  if (target === 'stats') {
-    localStats();
-    showEloCharts();
+  if (target === 'matches') {
+    if (catalog) renderCatalog();
+    else loadCatalog();
+    renderArchiveMatches();
   }
+  if (target === 'stats') refreshStats();
   if (target === 'ee-nota') window.dispatchEvent(new Event('ee-nota-open'));
-
 }
 
 document.querySelectorAll('[data-view]').forEach(item =>
@@ -397,6 +591,42 @@ $('launch-account').addEventListener('change', () => {
   syncLaunch();
 });
 $('launch-form').addEventListener('input', syncLaunch);
+$('launch-bot').addEventListener('change', () => action(() => api['bot-prefer']($('launch-bot').value)));
+$('season-filter').addEventListener('change', () => {
+  historyPage = 0;
+  catalogPage = 0;
+  archivePage = 0;
+  renderRecent();
+  if (view === 'history') renderHistory();
+  if (view === 'matches') {
+    renderCatalog();
+    renderArchiveMatches();
+  }
+  if (view === 'stats') refreshStats(true);
+  else {
+    ratingRequest++;
+    displayedRating = null;
+    empty($('server-stats'), 'Выберите аккаунт и режим.');
+  }
+});
+$('season-edit').addEventListener('change', updateSeasonForm);
+$('season-form').addEventListener('submit', event => {
+  event.preventDefault();
+  action(async () => {
+    await api['season-save']({ id: $('season-edit').value, name: $('season-name').value, start: $('season-start').value });
+    notify('Сезон сохранён.');
+  }, 'Не удалось сохранить сезон');
+});
+$('import-archive').addEventListener('click', event => action(async () => {
+  const control = event.currentTarget;
+  control.disabled = true;
+  try {
+    const imported = await api['archive-import']();
+    if (imported) notify(`Импортировано матчей: ${imported.matches.toLocaleString('ru')}.`);
+  } finally {
+    control.disabled = false;
+  }
+}, 'Не удалось импортировать архив'));
 $('launch-form').addEventListener('submit', event => {
   event.preventDefault();
   const mode = document.querySelector('input[name="mode"]:checked').value;
@@ -509,14 +739,19 @@ for (const id of ['history-account', 'history-mode', 'history-search']) {
   $(id).addEventListener('input', () => { historyPage = 0; renderHistory(); });
 }
 $('refresh-catalog').addEventListener('click', loadCatalog);
-$('match-query').addEventListener('input', () => { catalogPage = 0; renderCatalog(); });
+$('match-query').addEventListener('input', () => {
+  catalogPage = 0;
+  archivePage = 0;
+  renderCatalog();
+  renderArchiveMatches();
+});
 $('match-search').addEventListener('submit', event => {
   event.preventDefault();
   openReplay($('match-query').value.trim());
 });
 
 function ratingPoints(days) {
-  return (days || []).filter(day => Number.isFinite(day.rating) && typeof day.date === 'string')
+  return (days || []).filter(day => Number.isFinite(day.rating) && typeof day.date === 'string' && visibleInSeason(day.date.slice(0, 10)))
     .sort((a, b) => a.date.localeCompare(b.date))
     .map(day => ({ rating: day.rating, label: `${day.date} · ${day.rating}` }));
 }
@@ -550,15 +785,18 @@ function drawEloChart(figure, points, title) {
 
 let displayedRating;
 let ratingRequest = 0;
+let eloRequest = 0;
 
-function showEloCharts() {
+async function showEloCharts() {
+  const request = ++eloRequest;
   const accountId = $('stats-account').value;
   const ladder = $('stats-ladder').value;
   const mode = ladder === 'duels' ? 'duel' : ladder;
   $('elo-charts').hidden = !accountId;
   drawEloChart($('server-elo'), ratingPoints(displayedRating?.days), 'Elo за 30 дней');
-  const confirmed = data.history.filter(match => match.accountId === accountId && match.mode === mode && match.elo)
-    .slice(0, 100).reverse();
+  drawEloChart($('match-elo'), [], 'Elo после каждого матча');
+  const confirmed = accountId ? await api['history-elo']({ account: accountId, mode, season: selectedSeason() }) : [];
+  if (request !== eloRequest) return;
   drawEloChart($('match-elo'), confirmed.map(match => ({ rating: match.elo.after,
     label: `${formattedDate(match.ended)} · ${match.elo.before} → ${match.elo.after} (${signed(match.elo.delta)})` })),
   'Elo после каждого матча');
@@ -569,10 +807,13 @@ for (const id of ['stats-account', 'stats-ladder']) {
     ratingRequest++;
     displayedRating = null;
     $('server-stats').replaceChildren(node('p', 'Загрузите рейтинг выбранного аккаунта.'));
-    showEloCharts();
+    action(showEloCharts);
   });
 }
 $('local-stats-account').addEventListener('change', localStats);
+$('archive-ladder').addEventListener('change', () => loadArchiveRating());
+$('archive-rating-day').addEventListener('change', () => loadArchiveRating(false));
+$('archive-rating-query').addEventListener('input', renderRatingRows);
 $('stats-form').addEventListener('submit', async event => {
   event.preventDefault();
   const request = ++ratingRequest;
@@ -583,7 +824,7 @@ $('stats-form').addEventListener('submit', async event => {
     const rating = await api.stats({ accountId: $('stats-account').value, ladder: $('stats-ladder').value });
     if (request !== ratingRequest) return;
     displayedRating = rating;
-    showEloCharts();
+    action(showEloCharts);
     if (!rating) $('server-stats').replaceChildren(node('p', 'Аккаунта пока нет в этом рейтинге.'));
     else renderMetrics('server-stats', [
       ['Место', rating.rank], ['Рейтинг', rating.rating],

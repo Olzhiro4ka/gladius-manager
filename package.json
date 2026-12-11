@@ -42,7 +42,8 @@
     "extraResources": [
       {
         "from": "examples",
-        "to": "examples"
+        "to": "examples",
+        "filter": ["bot.cjs", "gladius-adapter.py"]
       }
     ],
     "mac": {

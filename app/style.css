@@ -44,10 +44,7 @@ small { color: var(--muted); font-weight: 400; }
 }
 .brand { display: flex; gap: 12px; align-items: center; padding: 6px 6px 24px; font: 24px/1.1 Georgia, serif; }
 .brand small { display: block; color: #b6c8c8; font: 12px/1.4 system-ui, sans-serif; }
-.brand-mark {
-  display: grid; place-items: center; width: 40px; height: 44px; color: var(--copper);
-  border: 1px solid #7e725f; border-radius: 5px 5px 12px 12px;
-}
+.brand img { display: block; flex-shrink: 0; }
 nav { display: grid; gap: 5px; }
 .sidebar button {
   background: none; color: #d6e0e1; border-color: transparent; text-align: left; font-weight: 540;
@@ -122,11 +119,20 @@ dialog::backdrop { background: #142432a6; }
 button.close { padding: 0 10px; min-height: 32px; font-size: 1.3rem; }
 .hint, .error { font-size: .89rem; }
 .error { color: var(--error); }
-#notice {
-  position: fixed; bottom: 18px; right: 18px; z-index: 1; max-width: min(540px, 90vw);
-  background: var(--ink); color: white; border-left: 4px solid var(--copper); padding: 12px 16px;
-  border-radius: 4px; box-shadow: 0 4px 16px #13233326;
+#notices {
+  position: fixed; bottom: 18px; right: 18px; z-index: 1; display: grid; gap: 8px;
+  width: max-content; max-width: min(540px, 90vw);
 }
+#error-notices { display: grid; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.notice {
+  background: var(--ink); color: white; border-left: 4px solid var(--copper); padding: 12px 16px;
+  border-radius: 4px; box-shadow: 0 4px 16px #13233326; overflow-wrap: anywhere;
+}
+.error-notice {
+  display: flex; gap: 12px; align-items: start; justify-content: space-between;
+  background: #fff3ef; color: var(--error); border-left-color: var(--error);
+}
+.error-notice p { margin-top: 3px; color: var(--ink); }
 dialog.replay { width: min(1040px, calc(100vw - 32px)); }
 #replay-status { margin-top: 8px; }
 .replay-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(160px, 1fr); gap: 16px; margin: 14px 0; }

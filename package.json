@@ -27,7 +27,12 @@
     "artifactName": "${name}-${version}-${os}-${arch}.${ext}",
     "files": [
       "app/**",
-      "LICENSE"
+      "LICENSE",
+      {
+        "from": "build",
+        "to": "build",
+        "filter": ["icon.png"]
+      }
     ],
     "publish": {
       "provider": "github",

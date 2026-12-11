@@ -44,16 +44,28 @@ function notify(message) {
   noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 6500);
 }
 
+function notifyError(title, message) {
+  const notice = node('div', null, 'notice error-notice');
+  const copy = node('div');
+  copy.append(node('strong', title), node('p', message));
+  const close = button('×', () => notice.remove());
+  close.className = 'close';
+  close.setAttribute('aria-label', 'Закрыть уведомление');
+  notice.append(copy, close);
+  $('error-notices').append(notice);
+}
+
 function showError(id, message) {
   $(id).textContent = message || '';
   $(id).hidden = !message;
 }
 
-async function action(callback) {
+async function action(callback, errorTitle) {
   try {
     await callback();
   } catch (error) {
-    notify(error.message);
+    if (errorTitle) notifyError(errorTitle, error.message);
+    else notify(error.message);
   }
 }
 
@@ -213,13 +225,15 @@ function renderJobs() {
     }));
     if (job.matchId) control(job.stage === 'playing' ? 'Смотреть' : 'Повтор', 'watch',
       () => job.stage === 'playing' ? openLive(job) : openReplay(job.matchId, job.mode));
-    if (active(job) && !job.stopping) control('Стоп', 'stop', () => action(() => api.stop(job.accountId)));
+    if (active(job) && !job.stopping) control('Стоп', 'stop', () => action(() => api.stop(job.accountId),
+      job.games > 1 ? 'Не удалось остановить серию' : 'Не удалось остановить запуск'));
     const progress = node('progress');
     progress.max = job.games;
     progress.value = job.completed;
     progress.setAttribute('aria-label', `Завершено ${job.completed} из ${job.games}`);
     row.append(copy, controls, node('small', `${job.completed} / ${job.games}`), progress);
-    if (job.note) row.append(node('p', job.note, 'job-note'));
+    const note = [job.error, job.note].filter(Boolean).join('. ');
+    if (note) row.append(node('p', note, job.error ? 'job-note error' : 'job-note'));
     return row;
   }));
   if (lastFocus) [...$('jobs').querySelectorAll('button')].find(item =>
@@ -289,6 +303,10 @@ async function refresh() {
     const settingsChanged = JSON.stringify([data.accounts, data.bots]) !==
       JSON.stringify([next.accounts, next.bots]);
     const historyChanged = JSON.stringify(data.history) !== JSON.stringify(next.history);
+    const previousFailures = new Set(data.jobs.filter(job => job.error).map(job => job.id));
+    for (const job of next.jobs) {
+      if (job.error && !previousFailures.has(job.id)) notifyError(job.error, `${job.account} · ${job.note}`);
+    }
     data = next;
     renderUpdate(data.update);
     if (settingsChanged || !$('version').textContent) {
@@ -348,12 +366,13 @@ document.querySelectorAll('[data-close]').forEach(item =>
 $('launch-form').addEventListener('input', syncLaunch);
 $('launch-form').addEventListener('submit', event => {
   event.preventDefault();
-  action(() => {
-    const mode = document.querySelector('input[name="mode"]:checked').value;
-    const duelId = mode === 'duel' ? $('duel-id').value.trim() : '';
-    return api.start({ accountId: $('launch-account').value, botId: $('launch-bot').value,
-      games: duelId ? 1 : Number($('game-count').value), mode, duelId });
-  });
+  const mode = document.querySelector('input[name="mode"]:checked').value;
+  const duelId = mode === 'duel' ? $('duel-id').value.trim() : '';
+  const games = duelId ? 1 : Number($('game-count').value);
+  const errorTitle = duelId ? 'Не удалось войти в дуэль' :
+    games > 1 ? 'Не удалось запустить серию' : 'Не удалось запустить игру';
+  action(() => api.start({ accountId: $('launch-account').value, botId: $('launch-bot').value,
+    games, mode, duelId }), errorTitle);
 });
 
 function setupMode() {
@@ -521,7 +540,9 @@ function openLive(job) {
 function renderLive() {
   const job = data.jobs.find(item => item.accountId === liveAccount);
   if (!job) return;
-  $('replay-status').textContent = [job.matchId, stages[job.stage]].filter(Boolean).join(' • ');
+  const status = [job.matchId, job.error ? `${job.error}. ${job.note}` : stages[job.stage]]
+    .filter(Boolean).join(' • ');
+  if ($('replay-status').textContent !== status) $('replay-status').textContent = status;
   if (!job.frame) return;
   liveFrame ||= job.frame;
   $('replay-body').hidden = false;

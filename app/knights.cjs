@@ -111,16 +111,29 @@ class Knights {
     const reply = await this.request('auth/login', {
       body: { ...envelope, OpenPayload: account.publicKey }, signal
     });
-    if (!reply?.isSuccess) throw new Error('Вход отклонён. Проверьте имя и секрет.');
-    const { encryptedKey, nonce, tag, ciphertext, udp_host: host } = reply.result;
-    const bytes = value => Buffer.from(value, 'base64');
-    const key = crypto.privateDecrypt({ key: account.privateKey, oaepHash: 'sha256' }, bytes(encryptedKey));
-    const cipher = crypto.createDecipheriv('aes-256-gcm', key, bytes(nonce));
-    cipher.setAuthTag(bytes(tag));
-    const plain = Buffer.concat([cipher.update(bytes(ciphertext)), cipher.final()]).toString('utf8');
+    const result = reply?.resultValue ?? reply?.result;
+    if (reply?.isSuccess === false || reply?.resultState === 'Error' || !result) {
+      throw new Error('Вход отклонён. Проверьте имя и секрет.');
+    }
+    const { encryptedKey, nonce, tag, ciphertext } = result;
+    const fields = Object.fromEntries([...Object.entries(reply), ...Object.entries(result)]
+      .map(([name, value]) => [name.toLowerCase().replaceAll('_', ''), value]));
+    const host = fields.udphost;
+    const port = Number(fields.udpport);
+    let plain;
+    try {
+      const bytes = value => Buffer.from(value, 'base64');
+      const key = crypto.privateDecrypt({ key: account.privateKey, oaepHash: 'sha256' }, bytes(encryptedKey));
+      const cipher = crypto.createDecipheriv('aes-256-gcm', key, bytes(nonce));
+      cipher.setAuthTag(bytes(tag));
+      plain = Buffer.concat([cipher.update(bytes(ciphertext)), cipher.final()]).toString('utf8');
+    } catch {
+      throw new Error('Не удалось расшифровать сессию Knights Fight.');
+    }
     const match = /^JWT:(.+?)__OTP:(.+)$/.exec(plain.trim());
-    if (!match || !host) throw new Error('Сервер вернул неполные данные игровой сессии.');
-    return { token: match[1], seed: match[2], host };
+    if (!match || typeof host !== 'string' || !host) throw new Error('Сервер вернул неполные данные игровой сессии.');
+    return { token: match[1], seed: match[2], host,
+      ...(Number.isInteger(port) && port > 0 && port <= 65535 ? { port } : {}) };
   }
 }
 
@@ -144,7 +157,7 @@ function udp(session, name) {
     send(action) {
       if (action === 'Wait') return Promise.resolve();
       const host = process.env.GLADIUS_UDP_HOST || session.host;
-      const port = Number(process.env.GLADIUS_UDP_PORT || 5050);
+      const port = Number(process.env.GLADIUS_UDP_PORT || session.port || 5050);
       const ts = Date.now();
       const packet = JSON.stringify({ v: 1, seq: ++sequence, ts, n: name,
         otp: otp(session.seed, ts), cmd: commands.get(action) });

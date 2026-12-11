@@ -3,14 +3,21 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Knights, SITE, UUID, keyPair, matchPath } = require('./knights.cjs');
-const { MatchManager, MODES, summary } = require('./matches.cjs');
+const { MatchManager, MODES, matchResult, summary } = require('./matches.cjs');
 const { ProcessBot } = require('./bots.cjs');
 const { Storage } = require('./storage.cjs');
+const { playerRating } = require('./rating.cjs');
+const eeNota = require('./ee-nota.cjs');
 const { Updates } = require('./updates.cjs');
 
 const EXAMPLE_FILE = path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..'),
   'examples', 'bot.cjs');
+const PROJECT_ICON = path.join(__dirname, 'brand.png');
+const EE_BOT_ID = 'ee-nota-project';
 const DEFAULT_BOT = { id: 'builtin', name: 'Базовый бот', type: 'builtin' };
+// The game API can stall when Node races IPv6 and IPv4 connections.
+require('node:net').setDefaultAutoSelectFamily(false);
+require('node:dns').setDefaultResultOrder('ipv4first');
 const api = new Knights();
 let storage;
 let matches;
@@ -22,8 +29,11 @@ let accountWriting = false;
 
 function model() {
   const { accounts, bots } = storage.data;
+  const root = eeProject();
+  const projectBot = root && process.platform !== 'win32' ?
+    [{ id: EE_BOT_ID, name: 'EE_nota', type: 'ee-nota', path: path.join(root, 'kf_first_move.py') }] : [];
   return { accounts: accounts.map(({ id, name, pending }) => ({ id, name, pending })),
-    bots: [DEFAULT_BOT, ...bots], jobs: matches.list(), history: storage.data.history,
+    bots: [...projectBot, DEFAULT_BOT, ...bots], jobs: matches.list(), history: storage.data.history,
     version: app.getVersion(), update: updates.state };
 }
 
@@ -46,7 +56,7 @@ function botById(id) {
 function createWindow() {
   window = new BrowserWindow({
     width: 1340, height: 900, minWidth: 850, minHeight: 640,
-    title: 'Gladius Manager', backgroundColor: '#f1ede4',
+    title: 'Gladius Manager', icon: PROJECT_ICON, backgroundColor: '#11161d',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'), sandbox: true,
       contextIsolation: true, nodeIntegration: false
@@ -54,6 +64,11 @@ function createWindow() {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
+  window.on('close', event => {
+    if (!eeNota.gameActive()) return;
+    event.preventDefault();
+    dialog.showErrorBox('EE_nota играет', 'Завершите серию через экран EE_nota перед выходом.');
+  });
   window.loadFile(path.join(__dirname, 'index.html'));
 }
 
@@ -71,13 +86,81 @@ function handle(name, handler) {
   });
 }
 
+function eeProjectFile() {
+  return path.join(app.getPath('userData'), 'ee-nota-project.json');
+}
+
+function eeProject() {
+  try {
+    return JSON.parse(fs.readFileSync(eeProjectFile(), 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      const adjacent = path.resolve(__dirname, '../..');
+      return !app.isPackaged && ['kf_dashboard.py', 'kf_first_move.py', 'work/kf-venv/bin/python']
+        .every(file => fs.existsSync(path.join(adjacent, file))) ? adjacent : null;
+    }
+    throw error;
+  }
+}
+
 function installHandlers() {
+  handle('ee-project', eeProject);
+  handle('ee-open-project', async () => {
+    const root = eeProject();
+    if (!root) throw new Error('Укажите папку проекта EE_nota.');
+    const error = await shell.openPath(root);
+    if (error) throw new Error('Не удалось открыть папку проекта.');
+  });
+  handle('ee-status', eeNota.gameStatus);
+  handle('ee-stop', eeNota.stopGame);
+  handle('ee-start', args => {
+    const root = eeProject();
+    if (!root) throw new Error('Укажите папку проекта EE_nota.');
+    const account = storage.data.accounts.find(item => item.name === 'EE_nota' && !item.pending);
+    if (!account) throw new Error('Подключите аккаунт EE_nota в разделе «Боты и аккаунты».');
+    if (matches.busy(account.id)) throw new Error('Этот аккаунт уже играет на Арене.');
+    return eeNota.startGame(root, args, storage.credentials(account).secret, record => {
+      const state = record.frames.at(-1).state;
+      const rating = record.rating;
+      storage.appendMatch({
+        id: record.match_id, accountId: account.id, account: account.name, bot: 'EE_nota',
+        mode: record.mode || args.mode, ...matchResult(state, account.name),
+        ended: record.played_at || new Date().toISOString(),
+        ...(Number.isInteger(rating?.delta) ? { elo: {
+          before: rating.before, after: rating.after, delta: rating.delta
+        } } : {})
+      });
+      storage.replay(record.match_id, record.frames);
+      changed();
+    });
+  });
+  handle('ee-choose-project', async () => {
+    if (eeNota.gameActive()) throw new Error('Дождитесь завершения игры EE_nota.');
+
+    const picked = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
+    if (picked.canceled) return eeProject();
+    const root = picked.filePaths[0];
+    await eeNota.projectFiles(root);
+    fs.writeFileSync(eeProjectFile(), JSON.stringify(root), { mode: 0o600 });
+    changed();
+    return root;
+  });
+  handle('ee-task', args => {
+    const root = eeProject();
+    if (!root) throw new Error('Укажите папку проекта EE_nota.');
+    return eeNota.task(root, args);
+  });
+  handle('ee-replay', args => {
+    const root = eeProject();
+    return root ? eeNota.replay(root, args) : null;
+  });
+
   handle('model', model);
   handle('update-check', () => { void updates.check(); });
   handle('update-open', () => shell.openExternal(updates.releaseUrl()));
   handle('update-install', () => {
     if (updates.state.stage !== 'ready') return;
-    if (accountWriting || matches.list().some(job => matches.busy(job.accountId))) {
+    if (eeNota.gameActive() || accountWriting || matches.list().some(job => matches.busy(job.accountId))) {
       throw new Error('Завершите текущие запуски и подключение аккаунта перед выходом.');
     }
     app.quit();
@@ -187,6 +270,8 @@ function installHandlers() {
   handle('start', ({ accountId, botId, ...config }) => {
     const account = accountById(accountId);
     if (account.pending) throw new Error('Завершите подключение аккаунта.');
+    if (botId === EE_BOT_ID) throw new Error('Стратегия EE_nota запускается из раздела «Очередь».');
+    if (account.name === 'EE_nota' && eeNota.gameActive()) throw new Error('Аккаунт EE_nota уже играет.');
     matches.start(storage.credentials(account), botById(botId), config);
   });
   handle('stop', id => matches.stop(id));
@@ -227,10 +312,13 @@ function installHandlers() {
   handle('stats', async ({ accountId, ladder }) => {
     const { name } = accountById(accountId);
     if (!['ranked', 'duels', '4ffa'].includes(ladder)) throw new Error('Выберите режим.');
-    const rows = await api.request(`leaderboard?ladder=${ladder}`);
-    const match = rows.find(row => row.name?.toLowerCase() === name.toLowerCase());
-    return match ? { rank: match.rank, score: match.score, rating: match.rating, wins: match.wins,
-      losses: match.losses, draws: match.draws, games: match.games, winRate: match.winRate } : null;
+    const match = await playerRating(api, name, ladder);
+    if (!match) return null;
+    const history = ladder === 'ranked' && Number.isSafeInteger(match.id) ?
+      await api.request(`challenger/${match.id}/rating?Days=30`).catch(() => null) : null;
+    return { rank: match.rank, score: match.score, rating: match.rating, wins: match.wins,
+      losses: match.losses, draws: match.draws, games: match.games, winRate: match.winRate,
+      change7Days: match.change7Days, days: history?.days };
   });
 }
 
@@ -250,6 +338,7 @@ if (!app.requestSingleInstanceLock()) {
     updates = new Updates({ version: app.getVersion(), platform: process.platform,
       arch: process.arch, packaged: app.isPackaged, native }, changed);
     installHandlers();
+    if (app.dock) app.dock.setIcon(PROJECT_ICON);
     createWindow();
     updates.start();
   }).catch(error => {
@@ -260,6 +349,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', event => {
     if (exiting || !matches) return;
     event.preventDefault();
+    if (eeNota.gameActive()) {
+      dialog.showErrorBox('EE_nota играет', 'Завершите серию через экран EE_nota перед выходом.');
+      return;
+    }
     if (shuttingDown) return;
     shuttingDown = true;
     updates?.stop();

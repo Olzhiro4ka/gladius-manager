@@ -86,6 +86,7 @@ test('stopping a queued 4FFA run cancels the lobby request', { timeout: 3000 }, 
   const api = {
     login: async () => ({ token: 'token' }),
     async request(path, { body, signal }) {
+      if (path.startsWith('leaderboard?')) return [];
       if (path === 'lobby/status') return { players: [] };
       requests.push(body);
       if (body.isReady) {

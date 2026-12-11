@@ -11,6 +11,7 @@ test('registration and login use the Knights Fight encrypted envelope', async ()
   const secret = { ChallengerName: 'Копьё', Secret: 'private value' };
   const publish = { ...keys, name: secret.ChallengerName, secret: secret.Secret };
   const calls = [];
+  let currentProtocol = false;
   const api = new Knights(async (url, options) => {
     const endpoint = new URL(url).pathname;
     calls.push(endpoint);
@@ -30,12 +31,15 @@ test('registration and login use the Knights Fight encrypted envelope', async ()
     const encryptedKey = crypto.publicEncrypt({ key: envelope.OpenPayload, oaepHash: 'sha256' }, key);
     const result = Object.fromEntries(Object.entries({ nonce, ciphertext, encryptedKey, tag: cipher.getAuthTag() })
       .map(([name, value]) => [name, value.toString('base64')]));
+    if (currentProtocol) return Response.json({ isSuccess: true, resultValue: result, udpHost: '127.0.0.1', udpPort: 5051 });
     return Response.json({ isSuccess: true, result: { ...result, udp_host: '127.0.0.1' } });
   });
 
   await api.register(publish);
   assert.deepEqual(await api.login(publish), { token: 'game-token', seed: '123456', host: '127.0.0.1' });
   assert.deepEqual(calls, ['/api/auth/public-key', '/api/challenger', '/api/auth/public-key', '/api/auth/login']);
+  currentProtocol = true;
+  assert.deepEqual(await api.login(publish), { token: 'game-token', seed: '123456', host: '127.0.0.1', port: 5051 });
 });
 
 test('SSE handles Unicode and CRLF split across network chunks', async () => {

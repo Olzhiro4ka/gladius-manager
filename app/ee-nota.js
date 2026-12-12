@@ -99,7 +99,53 @@
   }
 
   function renderRating(days) {
-    drawEloChart(ui('rating'), ratingPoints(days), 'Elo за 30 дней');
+    drawEloChart(ui('rating'), ratingPoints(days));
+  }
+
+  function drawTrainingTrend(history) {
+    const points = history.map(record => ({
+      time: Date.parse(record.checked_at), value: record.metrics?.all?.log_loss,
+      baseline: record.metrics?.baseline?.log_loss
+    })).filter(point => Number.isFinite(point.time) && Number.isFinite(point.value))
+      .sort((a, b) => a.time - b.time);
+    const figure = ui('training-chart');
+    const canvas = figure.querySelector('canvas');
+    const show = points.length > 1;
+    canvas.hidden = figure.querySelector('.chart-legend').hidden = !show;
+    figure.querySelector('p').hidden = show;
+    if (!show) return;
+    const baseline = points.filter(point => Number.isFinite(point.baseline))
+      .map(point => ({ time: point.time, value: point.baseline }));
+    const scores = [...points, ...baseline].map(point => point.value);
+    const low = Math.min(...scores), high = Math.max(...scores);
+    const pad = Math.max(.005, (high - low) * .1);
+    drawTimeline(canvas, [{ points, color: '#61dbbd', dots: true },
+      { points: baseline, color: '#99abbc', dashed: true }],
+    { low: Math.max(0, low - pad), high: high + pad, height: 145, decimals: 2 });
+  }
+
+  function weaponRow(weapon) {
+    const count = summary(snapshot.matches.filter(fight => fight.weapon === weapon));
+    const total = count.win + count.loss + count.draw;
+    const row = element('div');
+    row.className = 'weapon-row';
+    const bar = element('canvas');
+    bar.width = 1200;
+    bar.height = 18;
+    bar.setAttribute('role', 'img');
+    bar.setAttribute('aria-label', totals(count));
+    const ctx = bar.getContext('2d');
+    ctx.fillStyle = '#263340';
+    ctx.fillRect(0, 0, bar.width, bar.height);
+    let offset = 0;
+    for (const [result, color] of [['win', '#61dbbd'], ['loss', '#f57a7a'], ['draw', '#fabc6b']]) {
+      const width = bar.width * count[result] / Math.max(1, total);
+      ctx.fillStyle = color;
+      ctx.fillRect(offset, 0, width, bar.height);
+      offset += width;
+    }
+    row.append(element('span', names[weapon]), bar, element('strong', count.rate), element('small', `${total} боёв`));
+    return row;
   }
 
   function renderTraining() {
@@ -123,6 +169,7 @@
       ...models.map(([name, data]) => entry(name, `Точность ${percent(data?.accuracy)} · Log loss ${data?.log_loss?.toFixed(3) ?? '—'}`)),
       history
     );
+    drawTrainingTrend(snapshot.training_history);
   }
 
   function task(command, extra = {}) {
@@ -147,11 +194,7 @@
     void task('rating').catch(() => null).then(rating => {
       if (request === ratingRequest) renderMetrics(rating, false);
     });
-    ui('weapons').replaceChildren(...['Sword', 'Spear', 'Bow'].map(weapon => {
-      const fights = snapshot.matches.filter(fight => fight.weapon === weapon);
-      const count = summary(fights);
-      return element('li', `${names[weapon]} · ${fights.length} боёв · Винрейт ${count.rate} · ${totals(count)}`);
-    }));
+    ui('weapons').replaceChildren(...['Sword', 'Spear', 'Bow'].map(weaponRow));
     limit = pageSize;
     renderFights();
     renderTraining();
@@ -263,11 +306,11 @@
     const root = await api[choose ? 'ee-choose-project' : 'ee-project']();
     if (!root) return 'Укажите папку knight-fight с окружением work/kf-venv.';
     ui('project').title = root;
-    ui('content').hidden = true;
+    ui('content').hidden = false;
     ui('report').replaceChildren();
     snapshot = null;
-    await load();
     await refreshGame();
+    await load();
   }
 
   ui('launch-mode').addEventListener('change', updateLaunch);

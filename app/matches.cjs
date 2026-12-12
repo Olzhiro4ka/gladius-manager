@@ -313,7 +313,7 @@ class MatchManager {
           const ended = new Date().toISOString();
           const started = (await metadata)?.startedAt;
           const { state, sent, executed, botError, loadouts } = outcome;
-          const match = { id, accountId: account.id, account: account.name, bot: bot.name,
+          const match = { id, accountId: account.id, account: account.name, bot: bot.name, botId: bot.id,
             mode: view.mode, started, loadouts, ...matchResult(state, account.name), ended };
           this.save(match);
           const elo = await matchElo(this.api, account.name, view.mode, id, before, quit).catch(() => null);

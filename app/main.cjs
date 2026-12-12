@@ -99,16 +99,18 @@ function eeProjectFile() {
 }
 
 function eeProject() {
+  let selected;
   try {
-    return JSON.parse(fs.readFileSync(eeProjectFile(), 'utf8'));
+    selected = JSON.parse(fs.readFileSync(eeProjectFile(), 'utf8'));
   } catch (error) {
-    if (error.code === 'ENOENT') {
-      const adjacent = path.resolve(__dirname, '../..');
-      return !app.isPackaged && ['kf_dashboard.py', 'kf_first_move.py', 'work/kf-venv/bin/python']
-        .every(file => fs.existsSync(path.join(adjacent, file))) ? adjacent : null;
-    }
-    throw error;
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
   }
+  if (typeof selected !== 'string') return null;
+  const valid = root => ['kf_dashboard.py', 'kf_first_move.py'].every(file =>
+    fs.existsSync(path.join(root, file)));
+  if (path.isAbsolute(selected) && valid(selected)) return selected;
+  const adjacent = path.resolve(__dirname, '../..');
+  return !app.isPackaged && valid(adjacent) ? adjacent : null;
 }
 
 function installHandlers() {
@@ -121,17 +123,16 @@ function installHandlers() {
   });
   handle('ee-status', eeNota.gameStatus);
   handle('ee-stop', eeNota.stopGame);
-  handle('ee-start', args => {
+  function startProjectBot(args, account) {
     const root = eeProject();
     if (!root) throw new Error('Укажите папку проекта EE_nota.');
-    const account = storage.data.accounts.find(item => item.name === 'EE_nota' && !item.pending);
-    if (!account) throw new Error('Подключите аккаунт EE_nota в разделе «Боты и аккаунты».');
+    if (!account || account.name !== 'EE_nota' || account.pending) throw new Error('Подключите аккаунт EE_nota в разделе «Боты и аккаунты».');
     if (matches.busy(account.id)) throw new Error('Этот аккаунт уже играет на Арене.');
     return eeNota.startGame(root, args, storage.credentials(account).secret, record => {
       const state = record.frames.at(-1).state;
       const rating = record.rating;
       storage.appendMatch({
-        id: record.match_id, accountId: account.id, account: account.name, bot: 'EE_nota',
+        id: record.match_id, accountId: account.id, account: account.name, bot: 'EE_nota', botId: EE_BOT_ID,
         mode: record.mode || args.mode, ...matchResult(state, account.name),
         ended: record.played_at || new Date().toISOString(),
         ...(Number.isInteger(rating?.delta) ? { elo: {
@@ -142,7 +143,9 @@ function installHandlers() {
       storage.replay(record.match_id, record.frames);
       changed();
     });
-  });
+  }
+  handle('ee-start', args => startProjectBot(args,
+    storage.data.accounts.find(item => item.name === 'EE_nota' && !item.pending)));
   handle('ee-choose-project', async () => {
     if (eeNota.gameActive()) throw new Error('Дождитесь завершения игры EE_nota.');
 
@@ -316,7 +319,10 @@ function installHandlers() {
   handle('start', ({ accountId, botId, ...config }) => {
     const account = accountById(accountId);
     if (account.pending) throw new Error('Завершите подключение аккаунта.');
-    if (botId === EE_BOT_ID) throw new Error('Стратегия EE_nota запускается из раздела «Очередь».');
+    if (botId === EE_BOT_ID) {
+      return startProjectBot({ ...config, count: config.mode === 'duel' ? 1 : config.games,
+        protectDraw: true }, account);
+    }
     if (account.name === 'EE_nota' && eeNota.gameActive()) throw new Error('Аккаунт EE_nota уже играет.');
     matches.start(storage.credentials(account), botById(botId), config);
   });

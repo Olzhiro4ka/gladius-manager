@@ -240,6 +240,56 @@ async function loadCatalog() {
   }
 }
 
+let selectedBotId;
+
+function showBotProfile(bot) {
+  selectedBotId = bot.id;
+  navigate(bot.type === 'ee-nota' ? 'ee-nota' : 'bot-profile');
+}
+
+function renderBotTabs() {
+  const profiles = data.bots.filter(bot => bot.type !== 'builtin');
+  $('connect-project-bot').hidden = profiles.some(bot => bot.type === 'ee-nota');
+  $('bot-tabs').replaceChildren(...profiles.map(bot => {
+    const item = button(bot.name, () => showBotProfile(bot));
+    item.dataset.botTab = bot.id;
+    return item;
+  }));
+  if (['bot-profile', 'ee-nota'].includes(view) && !profiles.some(bot => bot.id === selectedBotId)) {
+    navigate('bots');
+  }
+  updateBotTabs();
+}
+
+function updateBotTabs() {
+  for (const item of $('bot-tabs').children) {
+    if (['bot-profile', 'ee-nota'].includes(view) && item.dataset.botTab === selectedBotId) {
+      item.setAttribute('aria-current', 'page');
+    } else item.removeAttribute('aria-current');
+  }
+}
+
+let botHistoryRequest = 0;
+
+async function renderBotProfile() {
+  const bot = data.bots.find(item => item.id === selectedBotId);
+  if (!bot) return;
+  $('bot-profile-name').textContent = bot.name;
+  const jobs = data.jobs.filter(job => job.botId === bot.id);
+  $('bot-profile-jobs').replaceChildren(...(jobs.length ? jobs.map(job => record(job.account,
+    [modes[job.mode], stages[job.stage], job.note].filter(Boolean).join(' · '))) : [node('p', 'Запусков пока нет.')]));
+  const request = ++botHistoryRequest;
+  try {
+    const { matches } = await api['history-page']({ season: selectedSeason(), page: 0,
+      botId: bot.id, botName: bot.name });
+    if (request !== botHistoryRequest || selectedBotId !== bot.id) return;
+    if (matches.length) $('bot-profile-history').replaceChildren(...matches.map(historyRow));
+    else empty($('bot-profile-history'), 'Боёв пока нет.');
+  } catch (error) {
+    if (request === botHistoryRequest && selectedBotId === bot.id) empty($('bot-profile-history'), error.message);
+  }
+}
+
 function renderProfiles() {
   const accounts = $('accounts');
   if (!data.accounts.length) empty(accounts, 'Подключённых аккаунтов пока нет.');
@@ -412,20 +462,10 @@ async function loadReports() {
   }));
 }
 
-function refreshStats(resetRating = false) {
-  const form = $('stats-form');
-  const hidden = Boolean(selectedSeason() && selectedSeason() !== data.activeSeason);
-  if (resetRating || form.hidden !== hidden) {
-    ratingRequest++;
-    displayedRating = null;
-    empty($('server-stats'), hidden ? 'Для этого сезона доступен сохранённый рейтинг.' :
-      'Выберите аккаунт и режим.');
-  }
-  form.hidden = hidden;
+function refreshArchiveStats() {
   localStats();
   loadArchiveRating();
   action(loadReports);
-  action(showEloCharts);
 }
 
 function updateSeasonForm() {
@@ -466,7 +506,7 @@ function syncLaunch() {
   const joining = duel && Boolean($('duel-id').value.trim());
   $('game-count').disabled = joining || (duel && projectBot);
   const count = joining ? 1 : Number($('game-count').value);
-  $('start-button').textContent = projectBot ? 'Открыть очередь EE_nota' : joining ? 'Войти в дуэль' :
+  $('start-button').textContent = joining ? 'Войти в дуэль' :
     count > 1 ? 'Начать серию' : duel ? 'Создать дуэль' : 'Начать игру';
 }
 
@@ -530,6 +570,7 @@ async function refresh() {
       optionList('history-account', data.accounts, 'Все аккаунты');
       optionList('local-stats-account', data.accounts, 'Все аккаунты');
       renderProfiles();
+      renderBotTabs();
       $('version').textContent = data.version;
     }
     if (initial || seasonsChanged || archiveChanged || historyChanged || settingsChanged) {
@@ -538,16 +579,12 @@ async function refresh() {
       if (view === 'matches') {
         renderCatalog();
         renderArchiveMatches();
+        refreshArchiveStats();
       }
-      if (view === 'stats') {
-        if (initial || seasonsChanged || archiveChanged) refreshStats(seasonsChanged);
-        else {
-          localStats();
-          action(showEloCharts);
-        }
-      }
+      if (view === 'stats' && (initial || settingsChanged)) loadServerRating();
     }
     if (view === 'arena') renderJobs();
+    if (view === 'bot-profile') renderBotProfile();
     if (liveAccount) renderLive();
   } catch (error) {
     notify(error.message);
@@ -574,8 +611,11 @@ function navigate(target) {
     if (catalog) renderCatalog();
     else loadCatalog();
     renderArchiveMatches();
+    refreshArchiveStats();
   }
-  if (target === 'stats') refreshStats();
+  updateBotTabs();
+  if (target === 'stats') loadServerRating();
+  if (target === 'bot-profile') renderBotProfile();
   if (target === 'ee-nota') window.dispatchEvent(new Event('ee-nota-open'));
 }
 
@@ -602,12 +642,8 @@ $('season-filter').addEventListener('change', () => {
     renderCatalog();
     renderArchiveMatches();
   }
-  if (view === 'stats') refreshStats(true);
-  else {
-    ratingRequest++;
-    displayedRating = null;
-    empty($('server-stats'), 'Выберите аккаунт и режим.');
-  }
+  if (view === 'matches') refreshArchiveStats();
+  if (view === 'bot-profile') renderBotProfile();
 });
 $('season-edit').addEventListener('change', updateSeasonForm);
 $('season-form').addEventListener('submit', event => {
@@ -627,22 +663,38 @@ $('import-archive').addEventListener('click', event => action(async () => {
     control.disabled = false;
   }
 }, 'Не удалось импортировать архив'));
+$('connect-project-bot').addEventListener('click', () => action(async () => {
+  const root = await api['ee-choose-project']();
+  if (root) await refresh();
+}));
+
+$('bot-profile-arena').addEventListener('click', () => {
+  navigate('arena');
+  syncLaunchBots(false, selectedBotId);
+  syncLaunch();
+});
+
 $('launch-form').addEventListener('submit', event => {
   event.preventDefault();
   const mode = document.querySelector('input[name="mode"]:checked').value;
   const duelId = mode === 'duel' ? $('duel-id').value.trim() : '';
-  const games = duelId ? 1 : Number($('game-count').value);
   const botId = $('launch-bot').value;
-  if (botId === 'ee-nota-project') {
-    navigate('ee-nota');
-    window.dispatchEvent(new CustomEvent('ee-nota-queue', {
-      detail: { mode, count: mode === 'duel' ? 1 : games, duelId }
-    }));
-    return;
-  }
+  const bot = data.bots.find(item => item.id === botId);
+  const games = duelId || (mode === 'duel' && bot?.type === 'ee-nota') ? 1 : Number($('game-count').value);
   const errorTitle = duelId ? 'Не удалось войти в дуэль' :
     games > 1 ? 'Не удалось запустить серию' : 'Не удалось запустить игру';
-  action(() => api.start({ accountId: $('launch-account').value, botId, games, mode, duelId }), errorTitle);
+  $('start-button').disabled = true;
+  void action(async () => {
+    try {
+      await api.start({ accountId: $('launch-account').value, botId, games, mode, duelId });
+      if (bot?.type === 'ee-nota') {
+        showBotProfile(bot);
+        window.dispatchEvent(new CustomEvent('ee-nota-queue', { detail: { mode, count: games, duelId } }));
+      }
+    } finally {
+      $('start-button').disabled = false;
+    }
+  }, errorTitle);
 });
 
 function setupMode() {
@@ -751,80 +803,107 @@ $('match-search').addEventListener('submit', event => {
 });
 
 function ratingPoints(days) {
-  return (days || []).filter(day => Number.isFinite(day.rating) && typeof day.date === 'string' && visibleInSeason(day.date.slice(0, 10)))
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map(day => ({ rating: day.rating, label: `${day.date} · ${day.rating}` }));
+  return (days || []).filter(day => Number.isFinite(day.rating) && Number.isFinite(Date.parse(day.date)))
+    .map(day => ({ time: Date.parse(day.date), value: day.rating, label: `${day.date} · ${day.rating}` }))
+    .sort((a, b) => a.time - b.time);
 }
 
-function drawEloChart(figure, points, title) {
-  const canvas = figure.querySelector('canvas');
-  const empty = figure.querySelector('p');
-  const details = figure.querySelector('details');
-  figure.hidden = !empty && !points.length;
-  canvas.hidden = details.hidden = !points.length;
-  if (empty) empty.hidden = Boolean(points.length);
+function drawTimeline(canvas, series, { low, high, height, decimals = 0 }) {
+  const width = Math.max(300, canvas.clientWidth || 720);
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const chart = canvas.getContext('2d');
+  chart.scale(scale, scale);
+  const points = series.flatMap(row => row.points);
+  if (!points.length) return;
+  const times = points.map(point => point.time);
+  const first = Math.min(...times);
+  const last = Math.max(...times);
+  const left = 5, right = width - 49, top = 7, bottom = height - 23;
+  const x = time => first === last ? (left + right) / 2 : left + (time - first) / (last - first) * (right - left);
+  const y = value => bottom - (value - low) / (high - low) * (bottom - top);
+  chart.font = '10px -apple-system, system-ui';
+  chart.fillStyle = '#99abbc';
+  chart.strokeStyle = '#263340';
+  for (let index = 0; index <= 4; index++) {
+    const value = low + (high - low) * index / 4;
+    chart.beginPath();
+    chart.moveTo(left, y(value));
+    chart.lineTo(right, y(value));
+    chart.stroke();
+    chart.fillText(value.toFixed(decimals), right + 6, y(value) + 3);
+  }
+  const date = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short' });
+  const labels = first === last ? [first] : Array.from({ length: 6 }, (_, index) => first + (last - first) * index / 5);
+  for (const time of labels) {
+    chart.beginPath();
+    chart.moveTo(x(time), top);
+    chart.lineTo(x(time), bottom);
+    chart.stroke();
+    chart.fillText(date.format(time), Math.min(right - 18, Math.max(left, x(time) - 13)), height - 5);
+  }
+  for (const row of series) {
+    if (!row.points.length) continue;
+    const trace = () => row.points.forEach(({ time, value }, index) => {
+      if (index === 0) chart.moveTo(x(time), y(value));
+      else chart.lineTo(x(time), y(value));
+    });
+    if (row.area) {
+      const fill = chart.createLinearGradient(0, top, 0, bottom);
+      fill.addColorStop(0, 'rgba(97,219,189,.27)');
+      fill.addColorStop(1, 'rgba(97,219,189,.02)');
+      chart.beginPath();
+      trace();
+      chart.lineTo(x(row.points.at(-1).time), bottom);
+      chart.lineTo(x(row.points[0].time), bottom);
+      chart.closePath();
+      chart.fillStyle = fill;
+      chart.fill();
+    }
+    chart.strokeStyle = row.color;
+    chart.lineWidth = row.dashed ? 1 : 2;
+    chart.setLineDash(row.dashed ? [4, 3] : []);
+    chart.beginPath();
+    trace();
+    chart.stroke();
+    chart.setLineDash([]);
+    if (row.dots || row.points.length === 1) {
+      chart.fillStyle = row.color;
+      for (const point of row.points) {
+        chart.beginPath();
+        chart.arc(x(point.time), y(point.value), 2.5, 0, Math.PI * 2);
+        chart.fill();
+      }
+    }
+  }
+}
+
+function drawEloChart(figure, points) {
+  figure.hidden = !points.length;
   if (!points.length) return;
   figure.querySelector('ul').replaceChildren(...points.map(point => node('li', point.label)));
-  const values = points.map(point => point.rating);
-  const low = Math.min(...values);
-  const high = Math.max(...values);
-  figure.querySelector('figcaption').textContent = title + ' · ' + (low === high ? low : `${low}–${high}`);
-  const chart = canvas.getContext('2d');
-  chart.clearRect(0, 0, canvas.width, canvas.height);
-  chart.strokeStyle = '#61dbbd';
-  chart.lineWidth = 3;
-  chart.beginPath();
-  points.forEach(({ rating }, index) => {
-    const x = points.length === 1 ? canvas.width / 2 : 12 + index * (canvas.width - 24) / (points.length - 1);
-    const y = low === high ? canvas.height / 2 : 12 + (canvas.height - 24) * (high - rating) / (high - low);
-    if (!index) chart.moveTo(x, y);
-    chart.lineTo(x + (points.length === 1 ? 2 : 0), y);
-  });
-  chart.stroke();
+  const values = points.map(point => point.value);
+  const canvas = figure.querySelector('canvas');
+  drawTimeline(canvas, [{ points, color: '#61dbbd', area: true }],
+    { low: Math.min(...values) - 15, high: Math.max(...values) + 15, height: 146 });
 }
 
-let displayedRating;
 let ratingRequest = 0;
-let eloRequest = 0;
 
-async function showEloCharts() {
-  const request = ++eloRequest;
-  const accountId = $('stats-account').value;
-  const ladder = $('stats-ladder').value;
-  const mode = ladder === 'duels' ? 'duel' : ladder;
-  $('elo-charts').hidden = !accountId;
-  drawEloChart($('server-elo'), ratingPoints(displayedRating?.days), 'Elo за 30 дней');
-  drawEloChart($('match-elo'), [], 'Elo после каждого матча');
-  const confirmed = accountId ? await api['history-elo']({ account: accountId, mode, season: selectedSeason() }) : [];
-  if (request !== eloRequest) return;
-  drawEloChart($('match-elo'), confirmed.map(match => ({ rating: match.elo.after,
-    label: `${formattedDate(match.ended)} · ${match.elo.before} → ${match.elo.after} (${signed(match.elo.delta)})` })),
-  'Elo после каждого матча');
-}
-
-for (const id of ['stats-account', 'stats-ladder']) {
-  $(id).addEventListener('change', () => {
-    ratingRequest++;
-    displayedRating = null;
-    $('server-stats').replaceChildren(node('p', 'Загрузите рейтинг выбранного аккаунта.'));
-    action(showEloCharts);
-  });
-}
-$('local-stats-account').addEventListener('change', localStats);
-$('archive-ladder').addEventListener('change', () => loadArchiveRating());
-$('archive-rating-day').addEventListener('change', () => loadArchiveRating(false));
-$('archive-rating-query').addEventListener('input', renderRatingRows);
-$('stats-form').addEventListener('submit', async event => {
-  event.preventDefault();
+async function loadServerRating() {
   const request = ++ratingRequest;
-  const submit = event.submitter;
-  submit.disabled = true;
+  $('server-elo').hidden = true;
+  const accountId = $('stats-account').value;
+  if (!accountId) {
+    $('server-stats').replaceChildren(node('p', 'Подключите аккаунт Knights Fight.'));
+    return;
+  }
   $('server-stats').replaceChildren(node('p', 'Загружаем рейтинг…'));
   try {
-    const rating = await api.stats({ accountId: $('stats-account').value, ladder: $('stats-ladder').value });
+    const rating = await api.stats({ accountId, ladder: $('stats-ladder').value });
     if (request !== ratingRequest) return;
-    displayedRating = rating;
-    action(showEloCharts);
+    drawEloChart($('server-elo'), ratingPoints(rating?.days));
     if (!rating) $('server-stats').replaceChildren(node('p', 'Аккаунта пока нет в этом рейтинге.'));
     else renderMetrics('server-stats', [
       ['Место', rating.rank], ['Рейтинг', rating.rating],
@@ -834,9 +913,19 @@ $('stats-form').addEventListener('submit', async event => {
     ].filter(([label, value]) => label === 'Место' || value != null));
   } catch (error) {
     if (request === ratingRequest) $('server-stats').replaceChildren(node('p', error.message));
-  } finally {
-    submit.disabled = false;
   }
+}
+
+for (const id of ['stats-account', 'stats-ladder']) {
+  $(id).addEventListener('change', loadServerRating);
+}
+$('local-stats-account').addEventListener('change', localStats);
+$('archive-ladder').addEventListener('change', () => loadArchiveRating());
+$('archive-rating-day').addEventListener('change', () => loadArchiveRating(false));
+$('archive-rating-query').addEventListener('input', renderRatingRows);
+$('stats-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void loadServerRating();
 });
 
 function pause() {

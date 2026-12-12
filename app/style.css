@@ -219,3 +219,42 @@ ul.ee-list { padding-inline-start: 20px; }
 .ee-season-toolbar { padding-bottom: 0; }
 #ee-status:empty { display: none; }
 #ee-open-folder { white-space: nowrap; }
+#bot-tabs { display: grid; gap: 5px; }
+#bot-tabs:empty { display: none; }
+#bot-tabs button { padding-left: 32px; }
+#ee-rating, #ee-training-chart { margin: 0; }
+#ee-rating figcaption, #server-elo figcaption, #ee-training-chart figcaption {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+#ee-rating canvas, #server-elo canvas, #ee-training-chart canvas {
+  display: block;
+  width: 100%;
+  height: 146px;
+}
+#ee-training-chart canvas { height: 145px; }
+#ee-weapons { display: grid; gap: 13px; }
+.weapon-row {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) 65px 75px;
+  align-items: center;
+  gap: 13px;
+}
+.weapon-row canvas { width: 100%; height: 9px; border-radius: 6px; }
+.weapon-row strong, .weapon-row small { text-align: right; }
+.weapon-row strong { font: 400 14px var(--mono); }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 9px; color: var(--muted); font-size: 12px; }
+.weapons-legend { margin-left: 81px; }
+.chart-legend span::before {
+  content: '';
+  display: inline-block;
+  margin-right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.weapons-legend span:nth-child(2)::before { background: var(--error); }
+.weapons-legend span:nth-child(3)::before { background: var(--copper); }
+#ee-training-chart .chart-legend span:nth-child(2)::before { background: var(--muted); }

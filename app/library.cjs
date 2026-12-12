@@ -6,7 +6,7 @@ function dated(match) {
   return match.started || match.ended;
 }
 
-function history(archive, data, { account, season, mode, query = '' } = {}) {
+function history(archive, data, { account, season, mode, botId, botName, query = '' } = {}) {
   const wanted = typeof query === 'string' ? query.trim().toLowerCase() : '';
   const seasons = data.seasons || [];
   const known = new Set(data.history.map(match => `${match.id}:${match.account.toLowerCase()}`));
@@ -23,6 +23,7 @@ function history(archive, data, { account, season, mode, query = '' } = {}) {
   }
   return matches.filter(match => inSeason(seasons, season, dated(match)) &&
     (!mode || mode === match.mode) &&
+    (!botId || (match.botId ? match.botId === botId : match.bot === botName)) &&
     [match.id, match.account, match.bot, ...match.players].some(part => part?.toLowerCase().includes(wanted)))
     .sort((a, b) => timeOf(dated(b)) - timeOf(dated(a)));
 }

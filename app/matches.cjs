@@ -1,7 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { playerRating, matchElo } = require('./rating.cjs');
 const { setTimeout: sleep } = require('node:timers/promises');
-const { createBot } = require('./bots.cjs');
+const { ProcessBot } = require('./bots.cjs');
 const { HttpError, UUID, fighters, matchPath, udp } = require('./knights.cjs');
 
 const MODES = ['ranked', '4ffa', 'duel'];
@@ -235,7 +235,7 @@ class MatchManager {
     this.api = api;
     this.save = save;
     this.changed = changed;
-    this.createBot = dependencies.createBot || createBot;
+    this.createBot = dependencies.createBot || (config => new ProcessBot(config));
     this.udp = dependencies.udp || udp;
     this.jobs = new Map();
     this.quit = new AbortController();
@@ -253,9 +253,9 @@ class MatchManager {
     this.quit.signal.throwIfAborted();
     if (this.busy(account.id)) throw new Error('Для этого аккаунта уже запущена игра.');
     const { mode, games, duelId } = config;
-    if (!MODES.includes(mode) || !Number.isInteger(games) || games < 1 || games > 100 ||
+    if (!MODES.includes(mode) || (games !== Infinity && (!Number.isInteger(games) || games < 1 || games > 100)) ||
         (duelId && (mode !== 'duel' || !UUID.test(duelId) || games !== 1))) {
-      throw new Error('Проверьте режим, число игр (1–100) и ID дуэли.');
+      throw new Error('Проверьте режим, число игр (1–100 или ∞) и ID дуэли.');
     }
     const job = {
       active: true, stop: new AbortController(),

@@ -8,22 +8,24 @@
   <link rel="icon" href="brand.png">
   <link rel="stylesheet" href="style.css">
   <script defer src="renderer.js"></script>
-  <script defer src="ee-nota.js"></script>
 </head>
 <body>
   <aside class="sidebar">
     <div class="brand"><img class="brand-mark" src="brand.png" alt=""><div>Gladius Manager</div></div>
+    <label class="fighter-select">Боец<select id="launch-account" form="launch-form" required></select></label>
     <nav aria-label="Разделы">
-      <button data-view="arena" aria-current="page"><span aria-hidden="true">◈</span> Арена</button>
-      <button data-view="bots"><span aria-hidden="true">⬡</span> Боты и аккаунты</button>
-      <button data-view="history"><span aria-hidden="true">≡</span> История</button>
-      <button data-view="matches"><span aria-hidden="true">▦</span> Матчи</button>
-      <button data-view="stats"><span aria-hidden="true">▥</span> Статистика</button>
+      <button data-view="arena" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 4 1 12 12-3 3L4 7zM14 20l6-6m-2 4 3 3M14 7l3-3 4-1-1 4-3 3M9 15l-4 4m-1-5 6 6m-4-2-3 3"/></svg>Арена</button>
+      <button data-view="fighter" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11V9a7 7 0 0 1 14 0v9l-5 3v-6l5-4H5l5 4v6l-5-3v-7ZM12 2v5"/></svg><span id="fighter-name"></span></button>
+      <button data-view="bots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h10a4 4 0 0 1 4 4v9H3v-9a4 4 0 0 1 4-4ZM12 6V2M8 11v2m8-2v2m-6 3h4"/></svg>Боты и аккаунты</button>
       <div id="bot-tabs"></div>
-      <button data-view="about"><span aria-hidden="true">ⓘ</span> Информация</button>
-      <button data-view="about" id="update-shortcut" hidden><span aria-hidden="true">↓</span> Есть обновление</button>
+      <button data-view="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l4 2"/></svg>История</button>
+      <button data-view="matches"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18m6-18v18"/></svg>Матчи</button>
+      <button data-view="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 17v-6h3v6m3 0V4h3v13m3 0V8h3v9"/></svg>Статистика</button>
+      <button data-view="news"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h16v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9h2m2-5v13M10 8h7m-7 4h7m-7 4h4"/></svg>Новости</button>
+      <button data-view="about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M11 11h1v5m-1 0h2m-1-9v.5"/></svg>Информация</button>
+      <button data-view="about" id="update-shortcut" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Есть обновление</button>
     </nav>
-    <label class="season-filter">Сезон<select id="season-filter"><option value="">Все сезоны</option></select></label>
+    <label class="season-filter">Сезон<select class="seasons" id="season-filter"><button type="button"><selectedcontent></selectedcontent></button><option value="">Все сезоны</option></select></label>
     <button class="site-link" data-site="home">Сайт Knights Fight <span aria-hidden="true">↗</span></button>
   </aside>
 
@@ -47,8 +49,8 @@
           </div>
           <form id="launch-form" hidden>
             <div class="fields">
-              <label>Аккаунт<select id="launch-account" required></select></label>
-              <label>Бот<select id="launch-bot" required></select></label>
+              <label id="launch-bot-field">Бот<select id="launch-bot" required></select></label>
+              <button type="button" id="launch-add-bot" hidden>Подключить код бота</button>
             </div>
             <fieldset>
               <legend>Режим</legend>
@@ -59,6 +61,7 @@
               </div>
             </fieldset>
             <label id="duel-field" hidden>ID чужой дуэли <small>Оставьте пустым, чтобы создать свою</small><input id="duel-id" placeholder="UUID дуэли" spellcheck="false"></label>
+            <label class="unlimited"><input type="checkbox" id="game-unlimited">∞ До остановки</label>
             <div class="launch-footer">
               <label>Игры<input type="number" id="game-count" min="1" max="100" value="1" required></label>
               <button class="primary" type="submit" id="start-button">Начать игру</button>
@@ -78,7 +81,7 @@
       <header class="page-head"><div><h1>Боты и аккаунты</h1><p>Выберите, какой код запускается от имени каждого аккаунта.</p></div></header>
       <div class="section-head"><h2>Аккаунты Knights Fight</h2><button class="primary" data-account="login">Подключить аккаунт</button></div>
       <div id="accounts" class="records"></div>
-      <div class="section-head lower"><h2>Боты</h2><button class="primary" id="add-bot">Подключить код</button><button id="connect-project-bot">Подключить EE_nota</button></div>
+      <div class="section-head lower"><h2>Боты</h2><button class="primary" id="add-bot">Подключить код</button></div>
       <div id="bot-list" class="records"></div>
     </section>
 
@@ -121,12 +124,11 @@
     <section id="stats" class="view" hidden>
       <header class="page-head"><div><h1>Статистика</h1><p>Рейтинг Knights Fight</p></div></header>
       <form id="stats-form" class="toolbar">
-        <label>Аккаунт<select id="stats-account" required></select></label>
         <label>Лестница<select id="stats-ladder"><option value="ranked">Рейтинг 1×1</option><option value="4ffa">4FFA</option><option value="duels">Дуэли</option></select></label>
         <button type="submit">Загрузить рейтинг</button>
       </form>
       <div id="server-stats" class="metrics"><p>Выберите аккаунт и режим.</p></div>
-      <figure class="ee-panel" id="server-elo" hidden>
+      <figure class="panel" id="server-elo" hidden>
         <figcaption>Elo за 30 дней</figcaption>
         <canvas aria-label="График Elo за 30 дней"></canvas>
         <details><summary>Значения по дням</summary><ul></ul></details>
@@ -137,112 +139,37 @@
       <header class="page-head"><div><h1 id="bot-profile-name"></h1></div>
         <button id="bot-profile-arena">Открыть Арену</button>
       </header>
-      <div class="ee-panel"><h2>Запуски</h2><div id="bot-profile-jobs"></div></div>
-      <div class="ee-panel"><h2>История боёв</h2><div id="bot-profile-history"></div></div>
+      <div class="panel"><h2>Запуски</h2><div id="bot-profile-jobs"></div></div>
+      <div class="panel"><h2>История боёв</h2><div id="bot-profile-history"></div></div>
     </section>
 
-    <section class="view" id="ee-nota" hidden>
+    <section id="fighter" class="view" hidden>
+      <header class="page-head"><div><h1 id="fighter-heading"></h1><p>Результаты за выбранный период</p></div><button data-view="arena">На арену</button></header>
+      <div id="fighter-metrics" class="metrics"></div>
+      <div class="section-head lower"><h2>Последние бои</h2><button id="fighter-history">Все бои</button></div>
+      <div id="fighter-recent" class="records"></div>
+    </section>
+
+    <section id="news" class="view" hidden>
       <header class="page-head">
-        <div><h1 id="ee-heading">Сводка бойца</h1><p>EE_nota</p></div>
-        <div class="actions">
-          <button id="ee-open-folder">Открыть папку</button>
-          <button id="ee-project">Выбрать папку</button>
-        </div>
+        <div><h1>Новости</h1><p>Объявления Knights Fight на языке оригинала</p></div>
+        <div class="actions"><button data-site="news">На сайте ↗</button><button id="refresh-news">Обновить</button></div>
       </header>
-      <p id="ee-status" role="status"></p>
-      <div id="ee-content" hidden>
-        <div class="ee-tabs" role="group" aria-label="Разделы EE_nota">
-          <button data-ee-section="overview" aria-pressed="true">Сводка</button>
-          <button data-ee-section="fights" aria-pressed="false">Бои</button>
-          <button data-ee-section="learning" aria-pressed="false">Обучение</button>
-          <button data-ee-section="queue" aria-pressed="false">Очередь</button>
-        </div>
-        <div class="toolbar ee-season-toolbar" id="ee-season-tools">
-          <label>Сезон<select id="ee-season"><option value="current">Новый сезон</option><option value="archive">До вайпа</option></select></label>
-          <button id="ee-refresh">Обновить</button>
-          <button data-ee-command="recover">Догрузить бои</button>
-        </div>
-        <div class="ee-panel" data-ee-panel="overview">
-          <div id="ee-metrics" class="ee-metrics"></div>
-          <figure id="ee-rating" hidden>
-            <figcaption id="ee-rating-caption">Elo за 30 дней</figcaption>
-            <canvas id="ee-chart" width="720" height="160" aria-label="График Elo"></canvas>
-            <details><summary>Значения по дням</summary><ul id="ee-rating-values"></ul></details>
-          </figure>
-          <h3>Результаты по оружию</h3>
-          <div id="ee-weapons"></div>
-          <div class="chart-legend weapons-legend"><span>Победы</span><span>Поражения</span><span>Ничьи</span></div>
-        </div>
-        <div class="ee-panel" data-ee-panel="fights" hidden>
-          <h2>Бои</h2>
-          <div class="toolbar">
-            <label>Соперник<input id="ee-opponent" type="search"></label>
-            <label>Оружие<select id="ee-weapon"><option value="">Любое</option><option value="Sword">Меч</option><option value="Spear">Копьё</option><option value="Bow">Лук</option></select></label>
-            <label>Режим<select id="ee-mode"><option value="">Все</option><option value="ranked">Рейтинг 1×1</option><option value="duel">Дуэль</option><option value="4ffa">4FFA</option></select></label>
-          </div>
-          <p id="ee-fight-count" role="status"></p>
-          <div id="ee-fights" class="ee-list"></div>
-          <button id="ee-more" hidden>Показать ещё</button>
-        </div>
-        <div class="ee-panel" data-ee-panel="fights" hidden>
-          <h2>Отчёты</h2>
-          <div class="toolbar">
-            <button data-ee-command="defeats">Последние поражения</button>
-            <button data-ee-command="equipment">По экипировке</button>
-            <button data-ee-command="opponents">Профили соперников</button>
-            <label>Действие перед ходом<select id="ee-after"><option value="">Любое</option><option value="move">Движение</option><option value="attack">Атака</option><option value="turn">Поворот</option><option value="wait">Ожидание</option></select></label>
-          </div>
-          <div id="ee-report" class="ee-list" aria-live="polite"></div>
-        </div>
-        <div class="ee-panel" data-ee-panel="learning" hidden>
-          <div class="toolbar">
-            <button data-ee-command="train">Обучить на сохранённых боях</button>
-            <button class="primary" data-ee-command="sync">Импортировать архив и обучить</button>
-          </div>
-          <div id="ee-training" class="ee-list"></div>
-          <figure id="ee-training-chart">
-            <figcaption>Динамика проверок</figcaption>
-            <canvas aria-label="Динамика Log loss"></canvas>
-            <p>График появится после проверок на двух разных наборах данных.</p>
-            <div class="chart-legend"><span>Кандидат</span><span>Частоты действий</span></div>
-          </figure>
-        </div>
-        <div class="ee-panel" data-ee-panel="queue" hidden>
-          <form id="ee-launch">
-            <div class="toolbar">
-              <label>Режим<select id="ee-launch-mode"><option value="ranked">Рейтинг 1×1</option><option value="4ffa">4FFA</option><option value="duel">Дуэль</option></select></label>
-              <label id="ee-count-field">Бои<input id="ee-count" type="number" min="1" max="100" value="10" required></label>
-              <label id="ee-duel-field" hidden>UUID дуэли<input id="ee-duel-id" placeholder="Пусто для новой комнаты" spellcheck="false"></label>
-              <button type="submit" class="primary" id="ee-start">Запустить</button>
-              <button type="button" id="ee-stop" disabled>Остановить после боя</button>
-              <button type="button" data-ee-command="duels">Открытые дуэли</button>
-            </div>
-            <div class="toolbar ee-toggles">
-              <label><input id="ee-adaptive" type="checkbox"> Записывать прогноз модели</label>
-              <label id="ee-protect-field"><input id="ee-protect" type="checkbox" checked> Защита в концовке</label>
-            </div>
-          </form>
-          <div id="ee-duels" class="ee-list"></div>
-          <div id="ee-game" hidden>
-            <p id="ee-game-status" role="status"></p>
-            <button id="ee-copy-duel" hidden>Скопировать UUID дуэли</button>
-            <pre id="ee-log" tabindex="0" aria-label="Журнал игры"></pre>
-          </div>
-        </div>
-      </div>
+      <p role="status" id="news-status"></p>
+      <div id="news-list" lang="en"></div>
     </section>
 
     <section id="about" class="view" hidden>
       <header class="page-head"><div><h1>Информация</h1><p>Gladius Manager <span id="version"></span></p></div></header>
       <div class="info">
-        <article><h2>Как начать</h2><p>Зарегистрируйте аккаунт Knights Fight или войдите с существующим именем и секретом. На арене выберите аккаунт, бота и режим.</p><button data-account="login">Подключить аккаунт</button></article>
-        <article><h2>Что можно запустить</h2><p>Один матч или серию из 2–100 игр. Для дуэли по приглашению введите её ID. Каждый параллельный запуск использует свой аккаунт Knights Fight.</p></article>
+        <article><h2>Как начать</h2><p>Зарегистрируйте аккаунт Knights Fight или войдите с существующим именем и секретом. Выберите бойца слева. Подключите код бота и выберите режим на арене.</p><button data-account="login">Подключить аккаунт</button></article>
+        <article><h2>Что можно запустить</h2><p>Один матч, серию из 2–100 игр или серию до остановки. Стоп в бою завершает серию после матча. Для дуэли по приглашению введите её ID. Каждый параллельный запуск использует свой аккаунт Knights Fight.</p></article>
         <article><h2>Как подключить код</h2><p>Возьмите пример JavaScript или выберите исполняемый файл. Бот получает состояние матча через stdin и возвращает решение через stdout. Один ответ занимает одну строку JSON.</p><button id="about-example">Сохранить пример</button></article>
         <article>
           <h2>Сезоны</h2>
-          <p>Сезон начинается в 00:00 UTC и заканчивается с началом следующего.</p>
+          <p>Менеджер проверяет объявления Knights Fight при запуске и обновлении новостей. Даты можно исправить вручную. Сезон начинается в 00:00 UTC и заканчивается с началом следующего.</p>
           <form id="season-form">
-            <label>Сезон<select id="season-edit"></select></label>
+            <label>Сезон<select class="seasons" id="season-edit"><button type="button"><selectedcontent></selectedcontent></button></select></label>
             <label>Название<input id="season-name" maxlength="80" required></label>
             <label>Дата начала (UTC)<input id="season-start" type="date" required></label>
             <button type="submit">Сохранить сезон</button>

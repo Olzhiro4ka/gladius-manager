@@ -3,21 +3,19 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Knights, SITE, UUID, keyPair, matchPath } = require('./knights.cjs');
-const { MatchManager, MODES, matchResult, summary } = require('./matches.cjs');
+const { MatchManager, MODES, summary } = require('./matches.cjs');
 const { ProcessBot } = require('./bots.cjs');
 const { Storage } = require('./storage.cjs');
 const { playerRating } = require('./rating.cjs');
-const eeNota = require('./ee-nota.cjs');
 const { Updates } = require('./updates.cjs');
 const { Archive } = require('./archive.cjs');
 const { archivedResult, history, pageOf, stats } = require('./library.cjs');
+const { loadNews, importSeasons } = require('./news.cjs');
 const { dayOf, inSeason, saveSeason, seasonFor } = require('./seasons.cjs');
 
 const EXAMPLE_FILE = path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..'),
   'examples', 'bot.cjs');
 const PROJECT_ICON = path.join(__dirname, 'brand.png');
-const EE_BOT_ID = 'ee-nota-project';
-const DEFAULT_BOT = { id: 'builtin', name: 'Базовый бот', type: 'builtin' };
 // The game API can stall when Node races IPv6 and IPv4 connections.
 require('node:net').setDefaultAutoSelectFamily(false);
 require('node:dns').setDefaultResultOrder('ipv4first');
@@ -35,11 +33,8 @@ let accountWriting = false;
 
 function model() {
   const { accounts, bots, preferredBotId, seasons = [] } = storage.data;
-  const root = eeProject();
-  const projectBot = root && process.platform !== 'win32' ?
-    [{ id: EE_BOT_ID, name: 'EE_nota', type: 'ee-nota', path: path.join(root, 'kf_first_move.py') }] : [];
   return { accounts: accounts.map(({ id, name, pending }) => ({ id, name, pending })),
-    bots: [...projectBot, DEFAULT_BOT, ...bots], preferredBotId, jobs: matches.list(),
+    bots, preferredBotId, jobs: matches.list(),
     seasons, activeSeason: seasonFor(seasons, new Date().toISOString()),
     historyRevision, archive: archive.summary(), archiveRevision,
     version: app.getVersion(), update: updates.state };
@@ -56,7 +51,7 @@ function accountById(id) {
 }
 
 function botById(id) {
-  const bot = [DEFAULT_BOT, ...storage.data.bots].find(item => item.id === id);
+  const bot = storage.data.bots.find(item => item.id === id);
   if (!bot) throw new Error('Бот не найден.');
   return bot;
 }
@@ -72,11 +67,6 @@ function createWindow() {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
-  window.on('close', event => {
-    if (!eeNota.gameActive()) return;
-    event.preventDefault();
-    dialog.showErrorBox('EE_nota играет', 'Завершите серию через экран EE_nota перед выходом.');
-  });
   window.loadFile(path.join(__dirname, 'index.html'));
 }
 
@@ -94,83 +84,21 @@ function handle(name, handler) {
   });
 }
 
-function eeProjectFile() {
-  return path.join(app.getPath('userData'), 'ee-nota-project.json');
-}
-
-function eeProject() {
-  let selected;
-  try {
-    selected = JSON.parse(fs.readFileSync(eeProjectFile(), 'utf8'));
-  } catch (error) {
-    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
-  }
-  if (typeof selected !== 'string') return null;
-  const valid = root => ['kf_dashboard.py', 'kf_first_move.py'].every(file =>
-    fs.existsSync(path.join(root, file)));
-  if (path.isAbsolute(selected) && valid(selected)) return selected;
-  const adjacent = path.resolve(__dirname, '../..');
-  return !app.isPackaged && valid(adjacent) ? adjacent : null;
-}
-
 function installHandlers() {
-  handle('ee-project', eeProject);
-  handle('ee-open-project', async () => {
-    const root = eeProject();
-    if (!root) throw new Error('Укажите папку проекта EE_nota.');
-    const error = await shell.openPath(root);
-    if (error) throw new Error('Не удалось открыть папку проекта.');
-  });
-  handle('ee-status', eeNota.gameStatus);
-  handle('ee-stop', eeNota.stopGame);
-  function startProjectBot(args, account) {
-    const root = eeProject();
-    if (!root) throw new Error('Укажите папку проекта EE_nota.');
-    if (!account || account.name !== 'EE_nota' || account.pending) throw new Error('Подключите аккаунт EE_nota в разделе «Боты и аккаунты».');
-    if (matches.busy(account.id)) throw new Error('Этот аккаунт уже играет на Арене.');
-    return eeNota.startGame(root, args, storage.credentials(account).secret, record => {
-      const state = record.frames.at(-1).state;
-      const rating = record.rating;
-      storage.appendMatch({
-        id: record.match_id, accountId: account.id, account: account.name, bot: 'EE_nota', botId: EE_BOT_ID,
-        mode: record.mode || args.mode, ...matchResult(state, account.name),
-        ended: record.played_at || new Date().toISOString(),
-        ...(Number.isInteger(rating?.delta) ? { elo: {
-          before: rating.before, after: rating.after, delta: rating.delta
-        } } : {})
-      });
-      historyRevision++;
-      storage.replay(record.match_id, record.frames);
-      changed();
-    });
-  }
-  handle('ee-start', args => startProjectBot(args,
-    storage.data.accounts.find(item => item.name === 'EE_nota' && !item.pending)));
-  handle('ee-choose-project', async () => {
-    if (eeNota.gameActive()) throw new Error('Дождитесь завершения игры EE_nota.');
-
-    const picked = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
-    if (picked.canceled) return eeProject();
-    const root = picked.filePaths[0];
-    await eeNota.projectFiles(root);
-    fs.writeFileSync(eeProjectFile(), JSON.stringify(root), { mode: 0o600 });
-    changed();
-    return root;
-  });
-  handle('ee-task', args => {
-    const root = eeProject();
-    if (!root) throw new Error('Укажите папку проекта EE_nota.');
-    return eeNota.task(root, args);
-  });
-  handle('ee-replay', args => {
-    const root = eeProject();
-    return root ? eeNota.replay(root, args) : null;
-  });
-
   handle('model', model);
   handle('bot-prefer', id => {
-    if (id !== EE_BOT_ID || !eeProject() || process.platform === 'win32') botById(id);
+    botById(id);
     storage.update({ preferredBotId: id });
+  });
+  handle('news', async () => {
+    const news = await loadNews();
+    const previous = storage.data.seasons || [];
+    const seasons = importSeasons(previous, news);
+    if (previous !== seasons) {
+      storage.update({ seasons });
+      changed();
+    }
+    return news;
   });
   handle('season-save', season => {
     storage.update({ seasons: saveSeason(storage.data.seasons || [], season) });
@@ -209,12 +137,13 @@ function installHandlers() {
   handle('update-open', () => shell.openExternal(updates.releaseUrl()));
   handle('update-install', () => {
     if (updates.state.stage !== 'ready') return;
-    if (eeNota.gameActive() || accountWriting || matches.list().some(job => matches.busy(job.accountId))) {
+    if (accountWriting || matches.list().some(job => matches.busy(job.accountId))) {
       throw new Error('Завершите текущие запуски и подключение аккаунта перед выходом.');
     }
     app.quit();
   });
-  handle('site', kind => shell.openExternal(kind === 'help' ? `${SITE}/build-a-bot` : SITE));
+  handle('site', kind => shell.openExternal(kind === 'help' ? `${SITE}/build-a-bot` :
+    kind === 'news' ? `${SITE}/news` : SITE));
   handle('copy-id', id => {
     if (!UUID.test(id)) throw new Error('Некорректный ID.');
     clipboard.writeText(id);
@@ -319,11 +248,6 @@ function installHandlers() {
   handle('start', ({ accountId, botId, ...config }) => {
     const account = accountById(accountId);
     if (account.pending) throw new Error('Завершите подключение аккаунта.');
-    if (botId === EE_BOT_ID) {
-      return startProjectBot({ ...config, count: config.mode === 'duel' ? 1 : config.games,
-        protectDraw: true }, account);
-    }
-    if (account.name === 'EE_nota' && eeNota.gameActive()) throw new Error('Аккаунт EE_nota уже играет.');
     matches.start(storage.credentials(account), botById(botId), config);
   });
   handle('stop', id => matches.stop(id));
@@ -418,10 +342,6 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', event => {
     if (exiting || !matches) return;
     event.preventDefault();
-    if (eeNota.gameActive()) {
-      dialog.showErrorBox('EE_nota играет', 'Завершите серию через экран EE_nota перед выходом.');
-      return;
-    }
     if (shuttingDown) return;
     shuttingDown = true;
     updates?.stop();

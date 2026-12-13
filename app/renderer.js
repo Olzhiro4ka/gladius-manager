@@ -240,22 +240,67 @@ async function loadCatalog() {
   }
 }
 
+async function refreshNews() {
+  const button = $('refresh-news');
+  if (button.disabled) return;
+  button.disabled = true;
+  $('news-status').textContent = 'Загружаем объявления…';
+  try {
+    const items = await api.news();
+    $('news-list').replaceChildren(...items.map(({ date, title, body }) => {
+      const row = node('article');
+      row.append(node('time', date), node('h2', title), node('p', body));
+      return row;
+    }));
+    $('news-status').textContent = '';
+  } catch {
+    $('news-status').textContent = 'Не удалось обновить объявления и сезоны. Откройте новости на сайте или повторите попытку.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function syncFighter() {
+  const select = $('launch-account');
+  const name = select.value ? select.selectedOptions[0].text : '';
+  select.disabled = !name;
+  $('fighter-name').parentElement.hidden = !name;
+  $('fighter-name').textContent = $('fighter-heading').textContent = name;
+}
+
+let fighterRequest = 0;
+async function renderFighter() {
+  const request = ++fighterRequest;
+  const filters = { account: $('launch-account').value, season: selectedSeason() };
+  const list = $('fighter-recent');
+  $('fighter-metrics').replaceChildren();
+  empty(list, 'Загружаем бои…');
+  try {
+    const [stats, matches] = await Promise.all([api['history-stats'](filters), api['history-recent'](filters)]);
+    if (request !== fighterRequest) return;
+    renderResults('fighter-metrics', stats);
+    if (matches.length) list.replaceChildren(...matches.map(historyRow));
+    else empty(list, 'У бойца пока нет боёв за этот период.');
+  } catch (error) {
+    if (request === fighterRequest) empty(list, error.message);
+  }
+}
+
 let selectedBotId;
 
 function showBotProfile(bot) {
   selectedBotId = bot.id;
-  navigate(bot.type === 'ee-nota' ? 'ee-nota' : 'bot-profile');
+  navigate('bot-profile');
 }
 
 function renderBotTabs() {
-  const profiles = data.bots.filter(bot => bot.type !== 'builtin');
-  $('connect-project-bot').hidden = profiles.some(bot => bot.type === 'ee-nota');
+  const profiles = data.bots;
   $('bot-tabs').replaceChildren(...profiles.map(bot => {
     const item = button(bot.name, () => showBotProfile(bot));
     item.dataset.botTab = bot.id;
     return item;
   }));
-  if (['bot-profile', 'ee-nota'].includes(view) && !profiles.some(bot => bot.id === selectedBotId)) {
+  if (view === 'bot-profile' && !profiles.some(bot => bot.id === selectedBotId)) {
     navigate('bots');
   }
   updateBotTabs();
@@ -263,7 +308,7 @@ function renderBotTabs() {
 
 function updateBotTabs() {
   for (const item of $('bot-tabs').children) {
-    if (['bot-profile', 'ee-nota'].includes(view) && item.dataset.botTab === selectedBotId) {
+    if (view === 'bot-profile' && item.dataset.botTab === selectedBotId) {
       item.setAttribute('aria-current', 'page');
     } else item.removeAttribute('aria-current');
   }
@@ -301,20 +346,14 @@ function renderProfiles() {
       }))
     ] : [])));
   $('bot-list').replaceChildren(...data.bots.map(bot => {
-    if (bot.type === 'ee-nota') {
-      return record(bot.name, bot.path, [
-        button('Открыть папку', () => action(() => api['ee-open-project']()))
-      ]);
-    }
-    const builtin = bot.type === 'builtin';
-    return record(bot.name, builtin ? 'Встроенный • приближается к противнику и атакует' : bot.path,
-      builtin ? [] : [
-        button('Изменить', () => showBot(bot)),
-        button('Удалить', () => {
-          if (window.confirm(`Удалить профиль «${bot.name}»?`)) action(() => api['bot-remove'](bot.id));
-        })
-      ]);
+    return record(bot.name, bot.path, [
+      button('Изменить', () => showBot(bot)),
+      button('Удалить', () => {
+        if (window.confirm(`Удалить профиль «${bot.name}»?`)) action(() => api['bot-remove'](bot.id));
+      })
+    ]);
   }));
+  if (!data.bots.length) empty($('bot-list'), 'Подключите код бота для игры на арене.');
 }
 
 function renderJobs() {
@@ -346,11 +385,14 @@ function renderJobs() {
       () => job.stage === 'playing' ? openLive(job) : openReplay(job.matchId, job.mode));
     if (active(job) && !job.stopping) control('Стоп', 'stop', () => action(() => api.stop(job.accountId),
       job.games > 1 ? 'Не удалось остановить серию' : 'Не удалось остановить запуск'));
-    const progress = node('progress');
-    progress.max = job.games;
-    progress.value = job.completed;
-    progress.setAttribute('aria-label', `Завершено ${job.completed} из ${job.games}`);
-    row.append(copy, controls, node('small', `${job.completed} / ${job.games}`), progress);
+    row.append(copy, controls, node('small', `${job.completed} / ${job.games === Infinity ? '∞' : job.games}`));
+    if (job.games !== Infinity) {
+      const progress = node('progress');
+      progress.max = job.games;
+      progress.value = job.completed;
+      progress.setAttribute('aria-label', `Завершено ${job.completed} из ${job.games}`);
+      row.append(progress);
+    }
     const note = [job.error, job.note].filter(Boolean).join('. ');
     if (note) row.append(node('p', note, job.error ? 'job-note error' : 'job-note'));
     return row;
@@ -385,20 +427,25 @@ function statTable(id, headers, rows) {
   container.replaceChildren(table);
 }
 
+function renderResults(id, { total, wins, losses, draws, unknown }) {
+  const known = wins + losses + draws;
+  const entries = [['Матчи', total], ['Победы', wins], ['Поражения', losses], ['Ничьи', draws],
+    ['Доля побед', known ? `${Math.round(wins * 100 / known)}%` : null]];
+  if (unknown) entries.push(['Без результата', unknown]);
+  renderMetrics(id, entries);
+}
+
 async function localStats() {
   const request = ++localStatsRequest;
   empty($('local-stats'), 'Загрузка статистики…');
   for (const id of ['stats-days', 'stats-opponents', 'stats-loadouts']) $(id).replaceChildren();
   try {
-    const { total, wins, losses, draws, unknown, days, opponents, matchups } = await api['history-stats']({
+    const results = await api['history-stats']({
       season: selectedSeason(), account: $('local-stats-account').value
     });
     if (request !== localStatsRequest) return;
-    const known = wins + losses + draws;
-    const entries = [['Матчи', total], ['Победы', wins], ['Поражения', losses], ['Ничьи', draws],
-      ['Доля побед', known ? `${Math.round(wins * 100 / known)}%` : null]];
-    if (unknown) entries.push(['Без результата', unknown]);
-    renderMetrics('local-stats', entries);
+    renderResults('local-stats', results);
+    const { days, opponents, matchups } = results;
     const headers = ['Победы', 'Поражения', 'Ничьи', 'Без результата'];
     const counts = ({ name, wins, losses, draws, unknown }) => [name, wins, losses, draws, unknown];
     statTable('stats-days', ['Дата (UTC)', ...headers, 'Доля побед с начала периода'],
@@ -480,34 +527,55 @@ function renderSeasons(preferActive) {
   const editor = $('season-edit');
   const edited = editor.value;
   const seasons = data.seasons;
-  filter.replaceChildren(new Option('Все сезоны', ''),
-    ...seasons.map(season => new Option(season.name, season.id)),
-    new Option('Без сезона', 'unassigned'));
+  function option({ id, name, start }, symbol) {
+    const item = new Option('', id);
+    const crest = node('span', symbol, 'crest');
+    crest.setAttribute('aria-hidden', 'true');
+    if (start && id === data.activeSeason) crest.classList.add('current');
+    item.append(crest, node('span', name));
+    if (start) item.title = name + ' · ' + start;
+    return item;
+  }
+  const options = seasons.map((season, index) => {
+    const number = season.name.match(/(?:season|сезон)\s*#?(\d{1,2})(?!\d)/i)?.[1];
+    return option(season, number || index + 1);
+  });
+  filter.replaceChildren(filter.firstElementChild, option({ name: 'Все сезоны', id: '' }, '◆'),
+    ...options, option({ name: 'Без сезона', id: 'unassigned' }, '–'));
   filter.value = preferActive ?
     (data.activeSeason === 'unassigned' ? '' : data.activeSeason) : selected;
-  editor.replaceChildren(new Option('Добавить сезон', ''),
-    ...seasons.map(season => new Option(season.name, season.id)));
+  editor.replaceChildren(editor.firstElementChild, option({ name: 'Добавить сезон', id: '' }, '+'),
+    ...options.map(item => item.cloneNode(true)));
   if (seasons.some(season => season.id === edited)) editor.value = edited;
   updateSeasonForm();
 }
 
-function syncLaunchBots(preferProject = false, preferredId) {
-  const account = data.accounts.find(item => item.id === $('launch-account').value);
-  const bots = data.bots.filter(bot => bot.type !== 'ee-nota' || account?.name === 'EE_nota');
-  optionList('launch-bot', bots);
+function syncLaunchBots(preferredId) {
+  const { bots } = data;
+  $('launch-bot-field').hidden = !bots.length;
+  $('launch-add-bot').hidden = bots.length > 0;
+  $('start-button').disabled = !bots.length;
+  optionList('launch-bot', bots, bots.length ? '' : 'Нет ботов');
   if (bots.some(bot => bot.id === preferredId)) $('launch-bot').value = preferredId;
-  else if (preferProject && bots[0]?.type === 'ee-nota') $('launch-bot').value = bots[0].id;
+}
+
+function gameCount() {
+  const unlimited = $('game-unlimited');
+  if (unlimited.disabled) return 1;
+  return unlimited.checked ? Infinity : Number($('game-count').value);
 }
 
 function syncLaunch() {
-  const projectBot = $('launch-bot').value === 'ee-nota-project';
   const duel = document.querySelector('input[name="mode"]:checked').value === 'duel';
   $('duel-field').hidden = !duel;
   const joining = duel && Boolean($('duel-id').value.trim());
-  $('game-count').disabled = joining || (duel && projectBot);
-  const count = joining ? 1 : Number($('game-count').value);
+  const unlimited = $('game-unlimited');
+  unlimited.disabled = joining;
+  unlimited.parentElement.hidden = unlimited.disabled;
+  $('game-count').disabled = joining || unlimited.checked;
+  $('game-count').parentElement.hidden = $('game-count').disabled;
   $('start-button').textContent = joining ? 'Войти в дуэль' :
-    count > 1 ? 'Начать серию' : duel ? 'Создать дуэль' : 'Начать игру';
+    gameCount() > 1 ? 'Начать серию' : duel ? 'Создать дуэль' : 'Начать игру';
 }
 
 function renderUpdate(update) {
@@ -541,8 +609,9 @@ async function refresh() {
     const settingsChanged = JSON.stringify([data.accounts, data.bots]) !==
       JSON.stringify([next.accounts, next.bots]);
     const initial = !$('version').textContent;
-    const seasonsChanged = JSON.stringify(data.seasons) !== JSON.stringify(next.seasons);
-    const preferActive = initial || (!data.seasons.length && seasonsChanged && !selectedSeason());
+    const seasonsChanged = next.activeSeason !== data.activeSeason || JSON.stringify(data.seasons) !== JSON.stringify(next.seasons);
+    const preferActive = initial || (!data.seasons.length && !selectedSeason()) ||
+      (data.activeSeason !== 'unassigned' && selectedSeason() === data.activeSeason);
     const archiveChanged = data.archiveRevision !== next.archiveRevision;
     const historyChanged = data.historyRevision !== next.historyRevision;
     const previousFailures = new Set(data.jobs.filter(job => job.error).map(job => job.id));
@@ -564,9 +633,9 @@ async function refresh() {
       $('onboarding').hidden = accounts.length > 0;
       $('launch-form').hidden = accounts.length === 0;
       optionList('launch-account', accounts);
-      syncLaunchBots(false, initial ? data.preferredBotId : undefined);
+      syncFighter();
+      syncLaunchBots(initial ? data.preferredBotId : undefined);
       syncLaunch();
-      optionList('stats-account', accounts);
       optionList('history-account', data.accounts, 'Все аккаунты');
       optionList('local-stats-account', data.accounts, 'Все аккаунты');
       renderProfiles();
@@ -575,6 +644,7 @@ async function refresh() {
     }
     if (initial || seasonsChanged || archiveChanged || historyChanged || settingsChanged) {
       renderRecent();
+      if (view === 'fighter') renderFighter();
       if (view === 'history') renderHistory();
       if (view === 'matches') {
         renderCatalog();
@@ -616,7 +686,7 @@ function navigate(target) {
   updateBotTabs();
   if (target === 'stats') loadServerRating();
   if (target === 'bot-profile') renderBotProfile();
-  if (target === 'ee-nota') window.dispatchEvent(new Event('ee-nota-open'));
+  if (target === 'fighter') renderFighter();
 }
 
 document.querySelectorAll('[data-view]').forEach(item =>
@@ -627,9 +697,17 @@ document.querySelectorAll('[data-close]').forEach(item =>
   item.addEventListener('click', () => item.closest('dialog').close()));
 
 $('launch-account').addEventListener('change', () => {
-  syncLaunchBots(true);
-  syncLaunch();
+  syncFighter();
+  if (view === 'stats') loadServerRating();
+  if (view === 'fighter') renderFighter();
 });
+$('fighter-history').addEventListener('click', () => {
+  $('history-account').value = $('launch-account').value;
+  $('history-mode').value = $('history-search').value = '';
+  historyPage = 0;
+  navigate('history');
+});
+$('refresh-news').addEventListener('click', refreshNews);
 $('launch-form').addEventListener('input', syncLaunch);
 $('launch-bot').addEventListener('change', () => action(() => api['bot-prefer']($('launch-bot').value)));
 $('season-filter').addEventListener('change', () => {
@@ -637,12 +715,13 @@ $('season-filter').addEventListener('change', () => {
   catalogPage = 0;
   archivePage = 0;
   renderRecent();
+  if (view === 'fighter') renderFighter();
   if (view === 'history') renderHistory();
   if (view === 'matches') {
     renderCatalog();
     renderArchiveMatches();
+    refreshArchiveStats();
   }
-  if (view === 'matches') refreshArchiveStats();
   if (view === 'bot-profile') renderBotProfile();
 });
 $('season-edit').addEventListener('change', updateSeasonForm);
@@ -663,14 +742,9 @@ $('import-archive').addEventListener('click', event => action(async () => {
     control.disabled = false;
   }
 }, 'Не удалось импортировать архив'));
-$('connect-project-bot').addEventListener('click', () => action(async () => {
-  const root = await api['ee-choose-project']();
-  if (root) await refresh();
-}));
-
 $('bot-profile-arena').addEventListener('click', () => {
   navigate('arena');
-  syncLaunchBots(false, selectedBotId);
+  syncLaunchBots(selectedBotId);
   syncLaunch();
 });
 
@@ -679,20 +753,15 @@ $('launch-form').addEventListener('submit', event => {
   const mode = document.querySelector('input[name="mode"]:checked').value;
   const duelId = mode === 'duel' ? $('duel-id').value.trim() : '';
   const botId = $('launch-bot').value;
-  const bot = data.bots.find(item => item.id === botId);
-  const games = duelId || (mode === 'duel' && bot?.type === 'ee-nota') ? 1 : Number($('game-count').value);
+  const games = gameCount();
   const errorTitle = duelId ? 'Не удалось войти в дуэль' :
     games > 1 ? 'Не удалось запустить серию' : 'Не удалось запустить игру';
   $('start-button').disabled = true;
   void action(async () => {
     try {
       await api.start({ accountId: $('launch-account').value, botId, games, mode, duelId });
-      if (bot?.type === 'ee-nota') {
-        showBotProfile(bot);
-        window.dispatchEvent(new CustomEvent('ee-nota-queue', { detail: { mode, count: games, duelId } }));
-      }
     } finally {
-      $('start-button').disabled = false;
+      $('start-button').disabled = !data.bots.length;
     }
   }, errorTitle);
 });
@@ -752,6 +821,7 @@ function showBot(bot) {
 }
 
 $('add-bot').addEventListener('click', () => showBot());
+$('launch-add-bot').addEventListener('click', () => showBot());
 $('choose-bot').addEventListener('click', () => action(async () => {
   const file = await api['choose-bot']($('bot-type').value);
   if (file) $('bot-path').value = file;
@@ -894,7 +964,7 @@ let ratingRequest = 0;
 async function loadServerRating() {
   const request = ++ratingRequest;
   $('server-elo').hidden = true;
-  const accountId = $('stats-account').value;
+  const accountId = $('launch-account').value;
   if (!accountId) {
     $('server-stats').replaceChildren(node('p', 'Подключите аккаунт Knights Fight.'));
     return;
@@ -916,9 +986,7 @@ async function loadServerRating() {
   }
 }
 
-for (const id of ['stats-account', 'stats-ladder']) {
-  $(id).addEventListener('change', loadServerRating);
-}
+$('stats-ladder').addEventListener('change', loadServerRating);
 $('local-stats-account').addEventListener('change', localStats);
 $('archive-ladder').addEventListener('change', () => loadArchiveRating());
 $('archive-rating-day').addEventListener('change', () => loadArchiveRating(false));
@@ -946,11 +1014,10 @@ function prepareReplay(title) {
   return ++replayRequest;
 }
 
-async function openReplay(id, mode, season) {
+async function openReplay(id, mode) {
   const request = prepareReplay('Повтор матча');
   try {
-    const local = season && await api['ee-replay']({ id, season });
-    const frames = local?.length ? local : await api.replay({ id, mode });
+    const frames = await api.replay({ id, mode });
     if (request !== replayRequest) return;
     replayFrames = frames;
     $('replay-status').textContent = id;
@@ -1097,7 +1164,4 @@ for (const id of ['update-check', 'update-install', 'update-open']) {
 api.onChange(refresh);
 syncLaunch();
 refresh();
-
-window.addEventListener('ee-nota-replay', ({ detail }) => {
-  void openReplay(detail.id, detail.mode, detail.season);
-});
+refreshNews();

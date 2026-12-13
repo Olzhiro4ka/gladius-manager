@@ -1,29 +1,7 @@
 const { spawn } = require('node:child_process');
 const { statSync } = require('node:fs');
 const { dirname, isAbsolute } = require('node:path');
-const { commands, fighters } = require('./knights.cjs');
-
-const directions = ['North', 'East', 'South', 'West'];
-
-function approach({ state, self }) {
-  const me = fighters(state).find(fighter => fighter.name === self);
-  if (!me?.position || me.hitPoints <= 0) return 'Wait';
-  const position = me.position;
-  const enemies = fighters(state).filter(fighter =>
-    fighter !== me && fighter.hitPoints > 0 && fighter.position);
-  enemies.sort((a, b) => distance(position, a.position) - distance(position, b.position));
-  if (!enemies.length) return 'Wait';
-  const dx = enemies[0].position.x - position.x;
-  const dy = enemies[0].position.y - position.y;
-  const target = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 1 : 3) : (dy >= 0 ? 2 : 0);
-  const turn = (target - directions.indexOf(me.direction) + 4) % 4;
-  if (turn) return turn === 3 ? 'TurnLeft' : 'TurnRight';
-  return Math.abs(dx) + Math.abs(dy) <= 1 ? 'HitMain' : 'Move';
-}
-
-function distance(a, b) {
-  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
-}
+const { commands } = require('./knights.cjs');
 
 class ProcessBot {
   constructor(config, node = process.execPath) {
@@ -127,8 +105,4 @@ class ProcessBot {
   }
 }
 
-function createBot(config) {
-  return config.type === 'builtin' ? { action: approach, close() {} } : new ProcessBot(config);
-}
-
-module.exports = { createBot, ProcessBot };
+module.exports = { ProcessBot };

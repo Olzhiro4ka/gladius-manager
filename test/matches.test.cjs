@@ -200,7 +200,7 @@ test('match results resolve winner slots, draws and 4FFA placements', () => {
   }, 'Ada'), { players: ['Ada', 'Lin', 'Noa'], winner: 'Noa', placement: 2, draw: false });
 });
 
-test('stopping a duel series finishes the current match without creating another', { timeout: 5000 }, async t => {
+test('stopping an unlimited duel series finishes the current match without creating another', { timeout: 5000 }, async t => {
   const duelId = randomUUID();
   const matchId = randomUUID();
   const firstState = {
@@ -243,7 +243,11 @@ test('stopping a duel series finishes the current match without creating another
     udp: () => ({ close() {} })
   });
   t.after(() => manager.shutdown());
-  manager.start({ id: 'host', name: 'Host' }, { name: 'Bot' }, { mode: 'duel', games: 3 });
+  const host = { id: 'host', name: 'Host' };
+  const bot = { name: 'Bot' };
+  assert.throws(() => manager.start(host, bot, { mode: 'duel', games: Infinity, duelId }), /число игр/);
+  assert.throws(() => manager.start(host, bot, { mode: 'duel', games: 101 }), /число игр/);
+  manager.start(host, bot, { mode: 'duel', games: Infinity });
 
   await playing;
   assert.equal(manager.list()[0].duelId, duelId);

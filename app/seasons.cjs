@@ -28,11 +28,12 @@ function saveSeason(seasons, { id, name, start }) {
   if (!name || name.length > 80 || typeof start !== 'string' || !DAY.test(start) || dayOf(start) !== start) {
     throw new Error('Укажите название и действительную дату начала сезона.');
   }
-  if (id && !seasons.some(season => season.id === id)) throw new Error('Сезон не найден.');
+  const existing = seasons.find(season => season.id === id);
+  if (id && !existing) throw new Error('Сезон не найден.');
   if (seasons.some(season => season.id !== id && season.start === start)) {
     throw new Error('На эту дату уже начинается другой сезон.');
   }
-  return [...seasons.filter(season => season.id !== id), { id: id || randomUUID(), name, start }]
+  return [...seasons.filter(season => season.id !== id), { ...existing, id: id || randomUUID(), name, start }]
     .sort((a, b) => a.start.localeCompare(b.start));
 }
 
